@@ -24,6 +24,7 @@ internal static class Harness
             TestDecisionParser();
             TestSnapshotWithRealVessel();
             TestBdaSnapshot();
+            TestConversationMemory();
             TestAiClient(mock);
         }
 
@@ -322,6 +323,20 @@ internal static class Harness
             writer.Flush();
             return stream.ToArray();
         }
+    }
+
+    private static void TestConversationMemory()
+    {
+        var memory = new ConversationMemory();
+        memory.Append("Jeb|build", "这架飞机怎么样？", "太重了。", 300, 8);
+        memory.Append("Jeb|build", "那机翼呢？", "翼载偏高。", 300, 8);
+
+        var history = memory.Get("Jeb|build", 300, 8);
+        Check("context memory keeps turns", history.Count == 4);
+        Check("context memory roles", history[0].Role == "user" && history[1].Role == "assistant");
+
+        var other = memory.Get("Val|build", 300, 8);
+        Check("context memory isolated by player", other.Count == 0);
     }
 
     private static void TestAiClient(MockAiServer mock)

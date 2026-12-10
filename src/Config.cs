@@ -38,6 +38,7 @@ namespace LmpAiRelay
         public QaSettings Qa { get; set; } = new QaSettings();
         public BuildSettings Build { get; set; } = new BuildSettings();
         public TauntSettings Taunt { get; set; } = new TauntSettings();
+        public ContextSettings Context { get; set; } = new ContextSettings();
 
         public static PluginConfig Load(string path)
         {
@@ -79,6 +80,7 @@ namespace LmpAiRelay
             Qa = Qa ?? new QaSettings();
             Build = Build ?? new BuildSettings();
             Taunt = Taunt ?? new TauntSettings();
+            Context = Context ?? new ContextSettings();
             Filter.ExcludedVesselTypes = Filter.ExcludedVesselTypes ?? new List<string>();
             ManualTrigger.AllowedPlayers = ManualTrigger.AllowedPlayers ?? new List<string>();
             Ai.ExtraHeaders = Ai.ExtraHeaders ?? new Dictionary<string, string>();
@@ -101,6 +103,8 @@ namespace LmpAiRelay
             Build.CooldownSeconds = Clamp(Build.CooldownSeconds, 0, 3600);
             Build.MaxPerHour = Clamp(Build.MaxPerHour, 1, 1000);
             Taunt.Level = Clamp(Taunt.Level, 0, 2);
+            Context.TtlSeconds = Clamp(Context.TtlSeconds, 30, 3600);
+            Context.MaxMessages = Clamp(Context.MaxMessages, 2, 30);
 
             Ai.Temperature = Math.Max(0.0, Math.Min(2.0, Ai.Temperature));
             Ai.MaxTokens = Clamp(Ai.MaxTokens, 32, 4000);
@@ -302,5 +306,17 @@ namespace LmpAiRelay
             "根据部件数、质量、造价、乘员、武器和主要部件，评价设计、指出问题、给出可操作建议。" +
             "只依据数据，不要编造；数据不足就明确说不知道。只输出 JSON：{\"should_send\":true,\"message\":\"回答\"}。" +
             "回答尽量不超过 100 字节（UTF-8），绝对不要超过 128 字节。";
+    }
+
+    public sealed class ContextSettings
+    {
+        /// <summary>同一玩家在 TTL 内的问答会作为同一段上下文发给 AI。</summary>
+        public bool Enabled { get; set; } = true;
+
+        /// <summary>默认 300 秒 = 5 分钟。</summary>
+        public int TtlSeconds { get; set; } = 300;
+
+        /// <summary>最多保留多少条历史消息（user+assistant 合计）。</summary>
+        public int MaxMessages { get; set; } = 8;
     }
 }

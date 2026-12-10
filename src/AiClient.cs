@@ -43,7 +43,8 @@ namespace LmpAiRelay
             CancellationToken token,
             bool forceSpeak = false,
             bool qaMode = false,
-            bool buildMode = false)
+            bool buildMode = false,
+            IReadOnlyList<ChatTurn> history = null)
         {
             var url = cfg.ResolveChatCompletionsUrl();
             var apiKey = cfg.ResolveApiKey();
@@ -58,11 +59,27 @@ namespace LmpAiRelay
                     ? PromptBuilder.BuildQaUserPrompt(snapshot)
                     : PromptBuilder.BuildUserPrompt(snapshot, forceSpeak);
 
-            var messages = new object[]
+            var messages = new List<object>
             {
-                new Dictionary<string, object> { ["role"] = "system", ["content"] = systemPrompt },
-                new Dictionary<string, object> { ["role"] = "user", ["content"] = userPrompt }
+                new Dictionary<string, object> { ["role"] = "system", ["content"] = systemPrompt }
             };
+
+            if (history != null)
+            {
+                foreach (var turn in history)
+                {
+                    if (turn == null || string.IsNullOrWhiteSpace(turn.Content)) continue;
+                    if (turn.Role != "user" && turn.Role != "assistant") continue;
+
+                    messages.Add(new Dictionary<string, object>
+                    {
+                        ["role"] = turn.Role,
+                        ["content"] = turn.Content
+                    });
+                }
+            }
+
+            messages.Add(new Dictionary<string, object> { ["role"] = "user", ["content"] = userPrompt });
 
             var payload = new Dictionary<string, object>
             {

@@ -54,6 +54,7 @@ namespace LmpAiRelay
         private DateTime? _lastQaUtc;
         private readonly Queue<DateTime> _buildCalls = new Queue<DateTime>();
         private DateTime? _lastBuildUtc;
+        private readonly ConversationMemory _memory = new ConversationMemory();
 
         private readonly ConcurrentDictionary<Guid, BdaOperatorState> _bdaOperators =
             new ConcurrentDictionary<Guid, BdaOperatorState>();
@@ -996,7 +997,12 @@ namespace LmpAiRelay
                     try
                     {
                         var snapshot = BuildSnapshot(cfg, now, question);
-                        var decision = await _ai.AskAsync(cfg, snapshot, cts.Token, true, false, true)
+                        var key = MemoryKey(client, "build");
+                        var history = cfg.Context.Enabled
+                            ? _memory.Get(key, cfg.Context.TtlSeconds, cfg.Context.MaxMessages)
+                            : null;
+
+                        var decision = await _ai.AskAsync(cfg, snapshot, cts.Token, true, false, true, history)
                             .ConfigureAwait(false);
 
                         if (!decision.ShouldSend || string.IsNullOrWhiteSpace(decision.Message))
@@ -1005,6 +1011,10 @@ namespace LmpAiRelay
                             Reply(client, "建造问答失败: " + (decision.Error ?? "AI 未返回内容"));
                             return;
                         }
+
+                        if (cfg.Context.Enabled)
+                            _memory.Append(key, question, decision.Message,
+                                cfg.Context.TtlSeconds, cfg.Context.MaxMessages);
 
                         Emit(cfg, decision.Message);
                     }
@@ -1111,7 +1121,12 @@ namespace LmpAiRelay
                     try
                     {
                         var snapshot = BuildSnapshot(cfg, now, question);
-                        var decision = await _ai.AskAsync(cfg, snapshot, cts.Token, true, true)
+                        var key = MemoryKey(client, "bda");
+                        var history = cfg.Context.Enabled
+                            ? _memory.Get(key, cfg.Context.TtlSeconds, cfg.Context.MaxMessages)
+                            : null;
+
+                        var decision = await _ai.AskAsync(cfg, snapshot, cts.Token, true, true, false, history)
                             .ConfigureAwait(false);
 
                         if (!decision.ShouldSend || string.IsNullOrWhiteSpace(decision.Message))
@@ -1120,6 +1135,10 @@ namespace LmpAiRelay
                             Reply(client, "BDA 问答失败: " + (decision.Error ?? "AI 未返回内容"));
                             return;
                         }
+
+                        if (cfg.Context.Enabled)
+                            _memory.Append(key, question, decision.Message,
+                                cfg.Context.TtlSeconds, cfg.Context.MaxMessages);
 
                         Emit(cfg, decision.Message);
                     }
@@ -1730,6 +1749,14 @@ namespace LmpAiRelay
             if (trigger.AllowedPlayers == null || trigger.AllowedPlayers.Count == 0) return true;
             return trigger.AllowedPlayers.Any(name =>
                 string.Equals(name, playerName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static string MemoryKey(ClientStructure client, string mode)
+        {
+            var player = client == null || string.IsNullOrWhiteSpace(client.PlayerName)
+                ? "console"
+                : client.PlayerName;
+            return player + "|" + mode;
         }
 
         private static string Clip(string value, int max)

@@ -72,5 +72,10 @@
   "taunt": {
     "enabled": true,
     "level": 1
+  },
+  "context": {
+    "enabled": true,
+    "ttlSeconds": 300,
+    "maxMessages": 8
   }
 }
