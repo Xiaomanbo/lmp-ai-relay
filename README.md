@@ -129,6 +129,10 @@ lmp-ai-plugin/
 | `qa.chatCommand` | `!bda` | 问答命令前缀 |
 | `qa.cooldownSeconds` | `10` | 问答冷却 |
 | `qa.maxPerHour` | `30` | 每小时最多问答次数 |
+| `build.enabled` | `true` | `!ai` 建造讲解开关 |
+| `build.chatCommand` | `!ai` | 建造问答命令 |
+| `build.cooldownSeconds` | `10` | 建造问答冷却 |
+| `build.maxPerHour` | `30` | 每小时最多建造问答次数 |
 | `taunt.enabled` | `true` | 解说时允许轻度嘲讽 |
 | `taunt.level` | `1` | `0` 关闭，`1` 轻度调侃，`2` 更辛辣（仍禁止人身攻击/歧视/隐私） |
 
@@ -165,14 +169,13 @@ LMP 单条聊天消息上限约 128 字节（UTF-8，中文通常 3 字节/字�
 ### 游戏内聊天
 
 ```
-!ai
-!ai force
-!ai 你好
-!ai hello
-!ai force 你好
-!ai status
+!ai 我这架飞机怎么样？   # 建造讲解师（使用 VAB/SPH 数据）
+!ai force               # 强制触发一次战况解说
+!ai status              # 查看状态
+!bda 导弹怎么锁定？      # BDA 玩法问答
 ```
 
+`!ai` 默认是**建造讲解师**；`!ai force` 才触发战况解说。
 命令消息会被插件拦截，不会当成普通聊天发出去；命令反馈和 AI 消息都通过
 `MessageQueuer.SendToAllClients<ChatSrvMsg>` 全服广播，效果等同于服务器 `/say`，不会私聊。
 用 `manualTrigger.allowedPlayers` 可以限制只有指定玩家能用，留空表示所有已认证玩家。
@@ -206,11 +209,10 @@ LMP 单条聊天消息上限约 128 字节（UTF-8，中文通常 3 字节/字�
 默认是**简体中文**；只有玩家主动触发并且附带文本时，才由那段文本决定语言：
 
 - 自动轮询：中文；
-- `!ai` / `!ai force`（不带文本）：中文；
-- `!ai 你好`：中文；
-- `!ai hello`：英文；
-- `!ai force 你好`：强制发言 + 中文；
-- `!ai force hello`：强制发言 + 英文。
+- `!ai` 建造问答：跟随问题语言；
+- `!ai force`（不带文本）：中文；
+- `!ai force hello`：强制战况解说 + 英文；
+- `!bda` 问答：跟随问题语言。
 
 插件把主动触发时附带的文本放进快照的 `userInput`，并在系统提示末尾追加一条
 最高优先级的语言规则：默认中文，`userInput` 非空时改用该文本的语言。
@@ -373,12 +375,25 @@ powershell -ExecutionPolicy Bypass -File .\client\build-client.ps1 -KspDir "..\.
 服务端把它放进快照的 `editors` 字段。玩家可以问：
 
 ```
-!bda 我这架飞机怎么样？
-!bda 这架 SPH 飞机的推重比够吗？
+!ai 我这架飞机怎么样？
+!ai 这架 SPH 飞机的推重比够吗？
 ```
 
-AI 会结合当前编辑器里的部件数、质量、造价、武器和主要部件回答。
-编辑器数据 15 秒没有更新会自动过期，不会误当成飞行中的飞船。
+AI 会以“建造讲解师”的身份，结合当前编辑器里的部件数、质量、造价、武器和主要部件回答。
+编辑器数据 15 秒没有更新会自动过期。
+
+### 测试命令
+
+没有客户端/进不了游戏时，可以在控制台注入假数据：
+
+```
+/bdatest                 # 伪造一次 BDA 击毁，触发战况解说
+/buildtest vab bad       # 只有探测器的极简飞船
+/buildtest vab medium    # 有基础部件的火箭
+/buildtest sph good      # 完整的 BDA 战斗机
+```
+
+`/buildtest` 会写入假编辑器数据，并立刻触发一次建造讲解问答。
 
 ---
 

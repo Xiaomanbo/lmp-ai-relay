@@ -62,6 +62,13 @@
     "maxPerHour": 30,
     "systemPrompt": "你是 KSP BDArmory 的玩法讲解员。玩家会问 BDA 的武器、雷达、导弹、装甲、战术或操作问题。用简洁、准确、可操作的中文回答；不确定的版本差异要说明，不要编造具体数值。只输出 JSON：{\"should_send\":true,\"message\":\"回答\"}。回答尽量不超过 100 字节（UTF-8），绝对不要超过 128 字节。"
   },
+  "build": {
+    "enabled": true,
+    "chatCommand": "!ai",
+    "cooldownSeconds": 10,
+    "maxPerHour": 30,
+    "systemPrompt": "你是 KSP 的建造工程师和讲解师。你会收到玩家当前在 VAB/SPH 里的飞船数据（editors）。根据部件数、质量、造价、乘员、武器和主要部件，评价设计、指出问题、给出可操作建议。只依据数据，不要编造；数据不足就明确说不知道。只输出 JSON：{\"should_send\":true,\"message\":\"回答\"}。回答尽量不超过 100 字节（UTF-8），绝对不要超过 128 字节。"
+  },
   "taunt": {
     "enabled": true,
     "level": 1

@@ -373,6 +373,8 @@ internal static class Harness
             Check("QA persona is BDArmory", qaSystem.Contains("BDArmory"));
             Check("QA prompt answers the question", qaPrompt.Contains("Answer snapshot.userInput"));
             Check("taunt rule present", PromptBuilder.BuildSystemPrompt(cfg).Contains("TAUNT RULE"));
+            Check("build persona present", PromptBuilder.BuildBuildSystemPrompt(cfg).Contains("建造"));
+            Check("build prompt uses editors", PromptBuilder.BuildBuildUserPrompt(englishSnapshot).Contains("snapshot.editors"));
 
             var longText = string.Concat(Enumerable.Repeat("中文Emoji🚀", 30));
             var chunks = MessageSplitter.SplitByUtf8Bytes(longText, 128);

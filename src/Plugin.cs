@@ -52,6 +52,8 @@ namespace LmpAiRelay
 
         private readonly Queue<DateTime> _qaCalls = new Queue<DateTime>();
         private DateTime? _lastQaUtc;
+        private readonly Queue<DateTime> _buildCalls = new Queue<DateTime>();
+        private DateTime? _lastBuildUtc;
 
         private readonly ConcurrentDictionary<Guid, BdaOperatorState> _bdaOperators =
             new ConcurrentDictionary<Guid, BdaOperatorState>();
@@ -77,6 +79,8 @@ namespace LmpAiRelay
         private bool _bdaCommandRegistered;
         private Func<string, bool> _bdaTestCommandFunc;
         private bool _bdaTestCommandRegistered;
+        private Func<string, bool> _buildTestCommandFunc;
+        private bool _buildTestCommandRegistered;
 
         public void OnServerStart()
         {
@@ -185,6 +189,9 @@ namespace LmpAiRelay
             try
             {
                 var data = messageData?.Data;
+
+                // 建造讲解师：!ai <问题>；!ai force/status/help 仍交给战况触发命令。
+                if (TryHandleBuildChat(client, data as ChatMsgData, messageData)) return;
 
                 // BDA 玩法问答：!bda <问题>，拦截后广播回答。
                 if (TryHandleQaChat(client, data as ChatMsgData, messageData)) return;
@@ -662,6 +669,21 @@ namespace LmpAiRelay
                         LunaLog.Info($"{Tag} 已注册测试命令 /bdatest");
                     }
                 }
+
+                if (!_buildTestCommandRegistered)
+                {
+                    _buildTestCommandFunc = OnConsoleBuildTestCommand;
+                    var definition = new CommandDefinition(
+                        "buildtest",
+                        _buildTestCommandFunc,
+                        "Inject a fake VAB/SPH craft. Usage: /buildtest [vab|sph] [bad|medium|good]");
+
+                    if (CommandHandler.Commands.TryAdd("buildtest", definition))
+                    {
+                        _buildTestCommandRegistered = true;
+                        LunaLog.Info($"{Tag} 已注册测试命令 /buildtest");
+                    }
+                }
             }
             catch (Exception e)
             {
@@ -688,12 +710,15 @@ namespace LmpAiRelay
             RemoveConsoleCommand("ai", _consoleCommandFunc);
             RemoveConsoleCommand("bda", _bdaCommandFunc);
             RemoveConsoleCommand("bdatest", _bdaTestCommandFunc);
+            RemoveConsoleCommand("buildtest", _buildTestCommandFunc);
             _consoleCommandRegistered = false;
             _consoleCommandFunc = null;
             _bdaCommandRegistered = false;
             _bdaCommandFunc = null;
             _bdaTestCommandRegistered = false;
             _bdaTestCommandFunc = null;
+            _buildTestCommandRegistered = false;
+            _buildTestCommandFunc = null;
         }
 
         private bool OnConsoleAiCommand(string args)
@@ -709,8 +734,7 @@ namespace LmpAiRelay
         }
 
         private bool OnConsoleBdaTestCommand(string args)
-        {
-            try
+        {            try
             {
                 var player = string.IsNullOrWhiteSpace(args) ? "TestPilot" : args.Trim();
                 var attackerId = Guid.NewGuid();
@@ -750,6 +774,71 @@ namespace LmpAiRelay
             catch (Exception e)
             {
                 LunaLog.Error($"{Tag} 注入测试数据失败: {e}");
+                return false;
+            }
+        }
+
+        private bool OnConsoleBuildTestCommand(string args)
+        {
+            try
+            {
+                var tokens = (args ?? "").ToLowerInvariant()
+                    .Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+
+                var facility = "VAB";
+                var quality = "medium";
+                foreach (var token in tokens)
+                {
+                    if (token == "vab" || token == "sph") facility = token.ToUpperInvariant();
+                    else if (token == "bad" || token == "medium" || token == "good") quality = token;
+                }
+
+                var state = new EditorState
+                {
+                    Player = "TestBuilder",
+                    Facility = facility,
+                    LastSeenUtc = DateTime.UtcNow
+                };
+
+                if (quality == "bad")
+                {
+                    state.CraftName = "Probe Only";
+                    state.PartCount = 1;
+                    state.Mass = 0.05f;
+                    state.Cost = 300f;
+                    state.Crew = 0;
+                    state.Weapons = "";
+                    state.TopParts = "probeCoreOcto";
+                }
+                else if (quality == "good")
+                {
+                    state.CraftName = "Complete Fighter";
+                    state.PartCount = 80;
+                    state.Mass = 32.5f;
+                    state.Cost = 95000f;
+                    state.Crew = 2;
+                    state.Weapons = "ModuleWeaponx4, MissileLauncherx2, MissileFirex1";
+                    state.TopParts = "wingx8, fuelTankx6, enginex2, intakex3, weaponMountx4";
+                }
+                else
+                {
+                    state.CraftName = "Basic Rocket";
+                    state.PartCount = 15;
+                    state.Mass = 6.5f;
+                    state.Cost = 18000f;
+                    state.Crew = 1;
+                    state.Weapons = "ModuleWeaponx1";
+                    state.TopParts = "fuelTankx3, enginex1, decouplerx2, wingx4";
+                }
+
+                _editorStates["TestBuilder"] = state;
+                LunaLog.Normal($"{Tag} 已注入伪造建造数据：{facility} / {quality} / {state.CraftName}");
+                HandleBuildQuestion($"请评价这架 {facility} 飞船的建造质量。", null, "console", true);
+                return true;
+            }
+            catch (Exception e)
+            {
+                LunaLog.Error($"{Tag} 注入建造测试数据失败: {e}");
                 return false;
             }
         }
@@ -808,6 +897,131 @@ namespace LmpAiRelay
                 writer.Write(weapon ?? "");
                 writer.Flush();
                 return stream.ToArray();
+            }
+        }
+
+        private bool TryHandleBuildChat(ClientStructure client, ChatMsgData chat, IClientMessageBase messageData)
+        {
+            try
+            {
+                var build = _config.Build;
+                if (build == null || !build.Enabled || chat == null || client == null || !client.Authenticated)
+                    return false;
+                if (string.IsNullOrWhiteSpace(chat.Text) ||
+                    !string.Equals(chat.From, client.PlayerName, StringComparison.Ordinal))
+                    return false;
+
+                var command = string.IsNullOrWhiteSpace(build.ChatCommand) ? "!ai" : build.ChatCommand.Trim();
+                var text = chat.Text.Trim();
+                if (!text.Equals(command, StringComparison.OrdinalIgnoreCase) &&
+                    !text.StartsWith(command + " ", StringComparison.OrdinalIgnoreCase))
+                    return false;
+
+                var args = text.Length > command.Length ? text.Substring(command.Length).Trim() : "";
+                if (args.StartsWith("force", StringComparison.OrdinalIgnoreCase) ||
+                    args.Equals("status", StringComparison.OrdinalIgnoreCase) ||
+                    args.Equals("help", StringComparison.OrdinalIgnoreCase))
+                    return false;
+
+                messageData.Handled = true;
+                HandleBuildQuestion(args, client, "chat", false);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private void HandleBuildQuestion(string question, ClientStructure client, string source, bool force)
+        {
+            try
+            {
+                var cfg = _config;
+                var build = cfg.Build;
+
+                if (!cfg.Enabled || build == null || !build.Enabled)
+                {
+                    Reply(client, "建造问答已在配置中禁用");
+                    return;
+                }
+
+                var now = DateTime.UtcNow;
+                var hasEditor = _editorStates.Values.Any(e => (now - e.LastSeenUtc).TotalSeconds < 15);
+                if (!hasEditor)
+                {
+                    Reply(client, "当前没有收到 VAB/SPH 建造数据，请先把飞船放进编辑器并保持 LMP 连接");
+                    return;
+                }
+
+                question = (question ?? "").Trim();
+                if (question.Length == 0) question = "请分析我当前在 VAB/SPH 里的飞船设计。";
+
+                if (!force)
+                {
+                    lock (_stateLock)
+                    {
+                        Prune(_buildCalls, now);
+
+                        if (_lastBuildUtc.HasValue &&
+                            (now - _lastBuildUtc.Value).TotalSeconds < build.CooldownSeconds)
+                        {
+                            var remain = build.CooldownSeconds - (now - _lastBuildUtc.Value).TotalSeconds;
+                            Reply(client, $"建造问答冷却中，还需 {Math.Ceiling(remain)} 秒");
+                            return;
+                        }
+
+                        if (_buildCalls.Count >= build.MaxPerHour)
+                        {
+                            Reply(client, $"已达到每小时建造问答上限（{build.MaxPerHour}）");
+                            return;
+                        }
+
+                        _buildCalls.Enqueue(now);
+                        _lastBuildUtc = now;
+                    }
+                }
+
+                var cts = _cts;
+                if (cts == null)
+                {
+                    Reply(client, "插件未运行");
+                    return;
+                }
+
+                LunaLog.Debug($"{Tag} 建造问答（来源={source}）: {question}");
+
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var snapshot = BuildSnapshot(cfg, now, question);
+                        var decision = await _ai.AskAsync(cfg, snapshot, cts.Token, true, false, true)
+                            .ConfigureAwait(false);
+
+                        if (!decision.ShouldSend || string.IsNullOrWhiteSpace(decision.Message))
+                        {
+                            LunaLog.Warning($"{Tag} 建造问答失败: {decision.Error}");
+                            Reply(client, "建造问答失败: " + (decision.Error ?? "AI 未返回内容"));
+                            return;
+                        }
+
+                        Emit(cfg, decision.Message);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                    catch (Exception e)
+                    {
+                        LunaLog.Error($"{Tag} 建造问答异常: {e}");
+                        Reply(client, "建造问答异常: " + e.Message);
+                    }
+                });
+            }
+            catch (Exception e)
+            {
+                LunaLog.Error($"{Tag} 处理建造问答失败: {e}");
+                Reply(client, "建造问答失败: " + e.Message);
             }
         }
 
@@ -1442,7 +1656,7 @@ namespace LmpAiRelay
 
                 if (args.Equals("help", StringComparison.OrdinalIgnoreCase))
                 {
-                    Reply(client, "用法: !ai [force] [文本] | !ai status；文本用于指定语言/内容，例如 !ai 你好 / !ai hello");
+                    Reply(client, "用法: !ai <建造问题> 或 !ai 让AI分析当前建造；!ai force [文本] 触发战况；!ai status");
                     return;
                 }
 
@@ -1546,6 +1760,7 @@ namespace LmpAiRelay
 
             return $"enabled={cfg.Enabled}, 玩家={ServerContext.PlayerCount}, " +
                    $"BDA={_bdaOperators.Values.Count(s => (DateTime.UtcNow - s.LastSeenUtc).TotalSeconds < 20)}, " +
+                   $"编辑器={_editorStates.Values.Count(e => (DateTime.UtcNow - e.LastSeenUtc).TotalSeconds < 15)}, " +
                    $"API={apiCalls}/{cfg.MaxApiCallsPerHour}, 消息={messages}/{cfg.MaxMessagesPerHour}, 上一条={last}";
         }
 

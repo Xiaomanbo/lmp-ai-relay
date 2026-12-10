@@ -42,16 +42,21 @@ namespace LmpAiRelay
             ServerSnapshot snapshot,
             CancellationToken token,
             bool forceSpeak = false,
-            bool qaMode = false)
+            bool qaMode = false,
+            bool buildMode = false)
         {
             var url = cfg.ResolveChatCompletionsUrl();
             var apiKey = cfg.ResolveApiKey();
-            var systemPrompt = qaMode
-                ? PromptBuilder.BuildQaSystemPrompt(cfg)
-                : PromptBuilder.BuildSystemPrompt(cfg);
-            var userPrompt = qaMode
-                ? PromptBuilder.BuildQaUserPrompt(snapshot)
-                : PromptBuilder.BuildUserPrompt(snapshot, forceSpeak);
+            var systemPrompt = buildMode
+                ? PromptBuilder.BuildBuildSystemPrompt(cfg)
+                : qaMode
+                    ? PromptBuilder.BuildQaSystemPrompt(cfg)
+                    : PromptBuilder.BuildSystemPrompt(cfg);
+            var userPrompt = buildMode
+                ? PromptBuilder.BuildBuildUserPrompt(snapshot)
+                : qaMode
+                    ? PromptBuilder.BuildQaUserPrompt(snapshot)
+                    : PromptBuilder.BuildUserPrompt(snapshot, forceSpeak);
 
             var messages = new object[]
             {
@@ -267,6 +272,28 @@ namespace LmpAiRelay
                   "只输出 JSON：{\"should_send\":true,\"message\":\"回答\"}。";
 
             return prompt + LanguageRule;
+        }
+
+        public static string BuildBuildSystemPrompt(PluginConfig cfg)
+        {
+            var prompt = cfg.Build != null && !string.IsNullOrWhiteSpace(cfg.Build.SystemPrompt)
+                ? cfg.Build.SystemPrompt
+                : "你是 KSP 的建造工程师和讲解师。根据 VAB/SPH 数据评价飞船设计。" +
+                  "只输出 JSON：{\"should_send\":true,\"message\":\"回答\"}。";
+
+            return prompt + LanguageRule;
+        }
+
+        public static string BuildBuildUserPrompt(ServerSnapshot snapshot)
+        {
+            var json = JsonSerializer.Serialize(snapshot, SnapshotJson);
+            return "Build question context (JSON):\n" + json +
+                   "\n\nAnswer snapshot.userInput as a KSP construction engineer. " +
+                   "Use snapshot.editors for the player's current VAB/SPH craft. " +
+                   "If editors is empty, say there is no build data instead of inventing one. " +
+                   "Use the language of snapshot.userInput. " +
+                   "Be concise and practical; keep the answer under 100 bytes (UTF-8), never over 128 bytes. " +
+                   "Return JSON only: {\"should_send\":true,\"message\":\"...\"}.";
         }
 
         public static string BuildUserPrompt(ServerSnapshot snapshot, bool forceSpeak = false)
