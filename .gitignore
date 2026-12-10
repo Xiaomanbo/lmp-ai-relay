@@ -27,3 +27,6 @@ tools/pylibs/
 *.zip
 *.bak
 *.pdb
+
+# 本地 SSH 密钥
+.git-ssh/
