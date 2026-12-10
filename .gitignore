@@ -28,5 +28,8 @@ tools/pylibs/
 *.bak
 *.pdb
 
+# 服务器生成的模组清单
+modlist.json
+
 # 本地 SSH 密钥
 .git-ssh/

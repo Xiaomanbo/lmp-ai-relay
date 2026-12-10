@@ -25,6 +25,7 @@ internal static class Harness
             TestSnapshotWithRealVessel();
             TestBdaSnapshot();
             TestConversationMemory();
+            TestModCheckComparer();
             TestAiClient(mock);
         }
 
@@ -337,6 +338,30 @@ internal static class Harness
 
         var other = memory.Get("Val|build", 300, 8);
         Check("context memory isolated by player", other.Count == 0);
+    }
+
+    private static void TestModCheckComparer()
+    {
+        var server = new ModManifest
+        {
+            Mods = new System.Collections.Generic.List<string> { "A", "B" },
+            Dlls = new System.Collections.Generic.Dictionary<string, string> { { "A/a.dll", "hash1" } }
+        };
+        var client = new ModManifest
+        {
+            Mods = new System.Collections.Generic.List<string> { "A", "B" },
+            Dlls = new System.Collections.Generic.Dictionary<string, string> { { "A/a.dll", "hash1" } }
+        };
+
+        string message;
+        Check("mod check exact match", ModManifestComparer.Compare(server, client, out message));
+
+        client.Mods.Add("C");
+        Check("mod check rejects extra mod", !ModManifestComparer.Compare(server, client, out message));
+
+        client.Mods.Remove("C");
+        client.Dlls["A/a.dll"] = "hash2";
+        Check("mod check rejects changed dll", !ModManifestComparer.Compare(server, client, out message));
     }
 
     private static void TestAiClient(MockAiServer mock)

@@ -1,0 +1,224 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using LmpClient.Events;
+using LmpClient.Systems.ModApi;
+using LmpClient.Network;
+using LmpCommon.Message.Data;
+using UnityEngine;
+
+namespace BdaRelay
+{
+    /// <summary>
+    /// 严格模组校验：扫描本地 GameData 的模组文件夹和 DLL 哈希，
+    /// 通过 LMP ModApi 发给服务端比对；不一致则全屏警告并 30 秒后退出。
+    /// </summary>
+    [KSPAddon(KSPAddon.Startup.MainMenu, false)]
+    public class BdaRelayModCheck : MonoBehaviour
+    {
+        private const string Channel = "ModCheck";
+        private const float SendIntervalSeconds = 5f;
+        private const float TimeoutSeconds = 90f;
+        private const float QuitDelaySeconds = 30f;
+
+        private float _nextSendTime;
+        private float _deadline;
+        private float _quitAt;
+        private bool _done;
+        private bool _failed;
+        private string _message = "";
+        private byte[] _request;
+        private GUIStyle _titleStyle;
+        private GUIStyle _bodyStyle;
+
+        private void Start()
+        {
+            try
+            {
+                ModApiEvent.onModMessageReceived.Add(OnModMessageReceived);
+                _request = BuildManifest();
+                _deadline = Time.realtimeSinceStartup + TimeoutSeconds;
+                SendRequest();
+            }
+            catch (Exception e)
+            {
+                Fail("模组校验初始化失败：\n" + e.Message);
+            }
+        }
+
+        private void OnDestroy()
+        {
+            try
+            {
+                ModApiEvent.onModMessageReceived.Remove(OnModMessageReceived);
+            }
+            catch
+            {
+            }
+        }
+
+        private void Update()
+        {
+            if (_done) return;
+
+            if (Time.realtimeSinceStartup >= _nextSendTime)
+                SendRequest();
+
+            if (Time.realtimeSinceStartup >= _deadline)
+                Fail("无法连接服务器完成模组校验。\n请确认 LMP 已连接，且服务器已配置 modlist.json。");
+
+            if (_failed && Time.realtimeSinceStartup >= _quitAt)
+                Application.Quit();
+        }
+
+        private void SendRequest()
+        {
+            _nextSendTime = Time.realtimeSinceStartup + SendIntervalSeconds;
+            if (_request == null || _request.Length == 0) return;
+
+            try
+            {
+                // 14KB 的清单必须可靠传输；ModApiSystem 的 3 参重载默认 unreliable。
+                var msgData = NetworkMain.CliMsgFactory.CreateNewMessageData<ModMsgData>();
+                msgData.ModName = Channel;
+                msgData.Relay = false;
+                msgData.Reliable = true;
+                msgData.Data = _request;
+                msgData.NumBytes = _request.Length;
+                ModApiSystem.Singleton.MessageSender.SendMessage(msgData);
+            }
+            catch
+            {
+                // 未连接时静默，稍后重试
+            }
+        }
+
+        private void OnModMessageReceived(string modName, byte[] data)
+        {
+            if (_done || modName != Channel || data == null || data.Length == 0) return;
+
+            if (data[0] == 1)
+            {
+                _done = true;
+                Debug.Log("[BdaRelay] 模组列表校验通过");
+                Destroy(this);
+                return;
+            }
+
+            var message = data.Length > 1 ? Encoding.UTF8.GetString(data, 1, data.Length - 1) : "服务端拒绝";
+            Fail(message);
+        }
+
+        private void Fail(string message)
+        {
+            if (_done) return;
+
+            _done = true;
+            _failed = true;
+            _message = message;
+            _quitAt = Time.realtimeSinceStartup + QuitDelaySeconds;
+            DontDestroyOnLoad(gameObject);
+            Debug.LogWarning("[BdaRelay] 模组校验失败: " + message);
+        }
+
+        private void OnGUI()
+        {
+            if (!_failed) return;
+
+            GUI.depth = -10000;
+
+            var old = GUI.color;
+            GUI.color = new Color(0.08f, 0f, 0f, 0.96f);
+            GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
+            GUI.color = old;
+
+            if (_titleStyle == null)
+            {
+                _titleStyle = new GUIStyle(GUI.skin.label)
+                {
+                    alignment = TextAnchor.MiddleCenter,
+                    wordWrap = true,
+                    fontSize = Math.Max(26, Screen.height / 24),
+                    fontStyle = FontStyle.Bold
+                };
+                _titleStyle.normal.textColor = new Color(1f, 0.85f, 0.25f);
+
+                _bodyStyle = new GUIStyle(GUI.skin.label)
+                {
+                    alignment = TextAnchor.MiddleCenter,
+                    wordWrap = true,
+                    fontSize = Math.Max(16, Screen.height / 52)
+                };
+                _bodyStyle.normal.textColor = Color.white;
+            }
+
+            var remaining = Math.Max(0, Mathf.CeilToInt(_quitAt - Time.realtimeSinceStartup));
+            var margin = Math.Max(24, Screen.width / 20);
+            var rect = new Rect(margin, Screen.height * 0.16f, Screen.width - margin * 2, Screen.height * 0.7f);
+
+            GUI.Label(rect, "模组校验失败\nMod list verification failed", _titleStyle);
+            GUI.Label(new Rect(rect.x, rect.y + rect.height * 0.22f, rect.width, rect.height * 0.62f),
+                _message + "\n\n请按服务器提供的模组列表安装，多一个或少一个都不行。" +
+                "\n\nKSP 将在 " + remaining + " 秒后自动退出。", _bodyStyle);
+        }
+
+        private static byte[] BuildManifest()
+        {
+            var dllPath = Assembly.GetExecutingAssembly().Location;
+            var pluginDir = Path.GetDirectoryName(dllPath);
+            var gameData = pluginDir == null ? null : Directory.GetParent(pluginDir);
+            if (gameData == null || !Directory.Exists(gameData.FullName))
+                throw new DirectoryNotFoundException("找不到 GameData 目录");
+
+            var mods = new List<string>();
+            foreach (var dir in Directory.GetDirectories(gameData.FullName))
+                mods.Add(Path.GetFileName(dir));
+            mods.Sort(StringComparer.OrdinalIgnoreCase);
+
+            var dlls = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var mod in mods)
+            {
+                var modDir = Path.Combine(gameData.FullName, mod);
+                foreach (var file in Directory.GetFiles(modDir, "*.dll", SearchOption.AllDirectories))
+                {
+                    var relative = file.Substring(gameData.FullName.Length + 1).Replace('\\', '/');
+                    dlls[relative] = Sha256(file);
+                }
+            }
+
+            var sb = new StringBuilder();
+            sb.Append("{\"version\":1,\"mods\":[");
+            for (var i = 0; i < mods.Count; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append('"').Append(JsonEscape(mods[i])).Append('"');
+            }
+            sb.Append("],\"dlls\":{");
+            var first = true;
+            foreach (var pair in dlls)
+            {
+                if (!first) sb.Append(',');
+                first = false;
+                sb.Append('"').Append(JsonEscape(pair.Key)).Append("\":\"")
+                    .Append(pair.Value).Append('"');
+            }
+            sb.Append("}}");
+            return Encoding.UTF8.GetBytes(sb.ToString());
+        }
+
+        private static string Sha256(string path)
+        {
+            using (var sha = SHA256.Create())
+            using (var stream = File.OpenRead(path))
+                return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+        }
+
+        private static string JsonEscape(string value)
+        {
+            return (value ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
+        }
+    }
+}

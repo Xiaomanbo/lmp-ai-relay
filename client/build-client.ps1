@@ -38,6 +38,14 @@ $lines = @()
 Get-ChildItem $managed -Filter *.dll | ForEach-Object {
     $lines += '/reference:"' + $_.FullName + '"'
 }
+$lmpPlugins = Join-Path $KspDir "GameData\LunaMultiplayer\Plugins"
+if (Test-Path $lmpPlugins) {
+    Get-ChildItem $lmpPlugins -Filter *.dll |
+        Where-Object { $_.Name -notmatch '^(System\.|mscorlib|netstandard)' } |
+        ForEach-Object {
+            $lines += '/reference:"' + $_.FullName + '"'
+        }
+}
 $lines += ""
 Get-ChildItem $PSScriptRoot -Filter *.cs | ForEach-Object {
     $lines += '"' + $_.FullName + '"'

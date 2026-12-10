@@ -5,11 +5,13 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using LmpCommon.Message.Data.Chat;
 using LmpCommon.Message.Data.Vessel;
+using LmpCommon.Message.Data;
 using LmpCommon.Message.Interface;
 using LmpCommon.Message.Server;
 using Server.Client;
@@ -67,6 +69,9 @@ namespace LmpAiRelay
         private readonly ConcurrentDictionary<string, EditorState> _editorStates =
             new ConcurrentDictionary<string, EditorState>();
 
+        private ModManifest _modManifest;
+        private string _modManifestPath;
+
         private PluginConfig _config = new PluginConfig();
         private string _configPath;
         private DateTime _configWriteUtc;
@@ -95,6 +100,8 @@ namespace LmpAiRelay
                 _config = PluginConfig.LoadOrCreate(_configPath, out created);
                 _configWriteUtc = File.GetLastWriteTimeUtc(_configPath);
 
+                LoadModManifest();
+
                 LunaLog.Info($"{Tag} 配置路径: {_configPath}" + (created ? "（已生成默认配置，请填写 API Key）" : ""));
 
                 if (!_config.Enabled)
@@ -122,7 +129,9 @@ namespace LmpAiRelay
                     LmpModInterface.RegisterModHandler("BDACombat", OnBdaMessage);
                     LmpModInterface.UnregisterModHandler("EditorVAB");
                     LmpModInterface.RegisterModHandler("EditorVAB", OnEditorMessage);
-                    LunaLog.Info($"{Tag} 已注册 BDACombat / EditorVAB 客户端消息通道");
+                    LmpModInterface.UnregisterModHandler("ModCheck");
+                    LmpModInterface.RegisterModHandler("ModCheck", OnModCheckMessage);
+                    LunaLog.Info($"{Tag} 已注册 BDACombat / EditorVAB / ModCheck 客户端消息通道");
                 }
                 catch (Exception e)
                 {
@@ -143,6 +152,7 @@ namespace LmpAiRelay
             {
                 LmpModInterface.UnregisterModHandler("BDACombat");
                 LmpModInterface.UnregisterModHandler("EditorVAB");
+                LmpModInterface.UnregisterModHandler("ModCheck");
                 UnregisterConsoleCommand();
                 _cts?.Cancel();
                 _loop?.Wait(TimeSpan.FromSeconds(3));
@@ -1365,6 +1375,101 @@ namespace LmpAiRelay
             public string Weapons { get; set; }
             public string TopParts { get; set; }
             public DateTime LastSeenUtc { get; set; }
+        }
+
+        private void LoadModManifest()
+        {
+            try
+            {
+                var cfg = _config.ModCheck;
+                if (cfg == null || !cfg.Enabled)
+                {
+                    LunaLog.Info($"{Tag} 模组严格校验已禁用");
+                    _modManifest = null;
+                    return;
+                }
+
+                var path = cfg.ManifestPath;
+                if (!Path.IsPathRooted(path))
+                    path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, path);
+
+                _modManifestPath = path;
+                if (!File.Exists(path))
+                {
+                    _modManifest = null;
+                    LunaLog.Warning($"{Tag} 找不到模组校验清单: {path}（客户端会被拒绝）");
+                    return;
+                }
+
+                _modManifest = JsonSerializer.Deserialize<ModManifest>(
+                    File.ReadAllText(path),
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+
+                LunaLog.Info($"{Tag} 已加载模组校验清单: {path}（{_modManifest?.Mods?.Count ?? 0} 个模组，" +
+                             $"{_modManifest?.Dlls?.Count ?? 0} 个 DLL）");
+            }
+            catch (Exception e)
+            {
+                _modManifest = null;
+                LunaLog.Error($"{Tag} 加载模组校验清单失败: {e}");
+            }
+        }
+
+        private void OnModCheckMessage(ClientStructure client, byte[] data, int numBytes)
+        {
+            var ok = false;
+            var message = "模组校验失败";
+
+            try
+            {
+                var cfg = _config.ModCheck;
+                if (cfg == null || !cfg.Enabled)
+                {
+                    ok = true;
+                    message = "服务端已禁用模组校验";
+                }
+                else if (_modManifest == null)
+                {
+                    message = "服务端未配置 modlist.json，请管理员运行 generate-modlist.ps1";
+                }
+                else
+                {
+                    var json = Encoding.UTF8.GetString(data, 0, Math.Min(numBytes, data.Length));
+                    var clientManifest = JsonSerializer.Deserialize<ModManifest>(
+                        json,
+                        new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+
+                    ok = ModManifestComparer.Compare(_modManifest, clientManifest, out message);
+                }
+            }
+            catch (Exception e)
+            {
+                message = "服务端解析模组清单失败: " + e.Message;
+            }
+
+            try
+            {
+                var text = Encoding.UTF8.GetBytes(message ?? "");
+                var payload = new byte[text.Length + 1];
+                payload[0] = (byte)(ok ? 1 : 0);
+                Array.Copy(text, 0, payload, 1, text.Length);
+
+                var reply = ServerContext.ServerMessageFactory.CreateNewMessageData<ModMsgData>();
+                reply.ModName = "ModCheck";
+                reply.Relay = false;
+                reply.Reliable = true;
+                reply.Data = payload;
+                reply.NumBytes = payload.Length;
+
+                MessageQueuer.SendToClient<ModSrvMsg>(client, reply);
+
+                LunaLog.Info($"{Tag} 模组校验 {client?.PlayerName}: " +
+                             (ok ? "通过" : "失败 - " + message.Replace("\n", " | ")));
+            }
+            catch (Exception e)
+            {
+                LunaLog.Error($"{Tag} 回复模组校验失败: {e}");
+            }
         }
 
         private void OnEditorMessage(ClientStructure client, byte[] data, int numBytes)

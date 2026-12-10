@@ -39,6 +39,7 @@ namespace LmpAiRelay
         public BuildSettings Build { get; set; } = new BuildSettings();
         public TauntSettings Taunt { get; set; } = new TauntSettings();
         public ContextSettings Context { get; set; } = new ContextSettings();
+        public ModCheckSettings ModCheck { get; set; } = new ModCheckSettings();
 
         public static PluginConfig Load(string path)
         {
@@ -81,6 +82,7 @@ namespace LmpAiRelay
             Build = Build ?? new BuildSettings();
             Taunt = Taunt ?? new TauntSettings();
             Context = Context ?? new ContextSettings();
+            ModCheck = ModCheck ?? new ModCheckSettings();
             Filter.ExcludedVesselTypes = Filter.ExcludedVesselTypes ?? new List<string>();
             ManualTrigger.AllowedPlayers = ManualTrigger.AllowedPlayers ?? new List<string>();
             Ai.ExtraHeaders = Ai.ExtraHeaders ?? new Dictionary<string, string>();
@@ -105,6 +107,8 @@ namespace LmpAiRelay
             Taunt.Level = Clamp(Taunt.Level, 0, 2);
             Context.TtlSeconds = Clamp(Context.TtlSeconds, 30, 3600);
             Context.MaxMessages = Clamp(Context.MaxMessages, 2, 30);
+            if (string.IsNullOrWhiteSpace(ModCheck.ManifestPath))
+                ModCheck.ManifestPath = "Plugins/AiRelay/modlist.json";
 
             Ai.Temperature = Math.Max(0.0, Math.Min(2.0, Ai.Temperature));
             Ai.MaxTokens = Clamp(Ai.MaxTokens, 32, 4000);
@@ -318,5 +322,14 @@ namespace LmpAiRelay
 
         /// <summary>最多保留多少条历史消息（user+assistant 合计）。</summary>
         public int MaxMessages { get; set; } = 8;
+    }
+
+    public sealed class ModCheckSettings
+    {
+        /// <summary>严格模组校验；客户端多一个/少一个都拒绝。</summary>
+        public bool Enabled { get; set; } = true;
+
+        /// <summary>相对服务端根目录或绝对路径。</summary>
+        public string ManifestPath { get; set; } = "Plugins/AiRelay/modlist.json";
     }
 }

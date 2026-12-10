@@ -138,6 +138,8 @@ lmp-ai-plugin/
 | `context.enabled` | `true` | 开启 5 分钟短期对话记忆 |
 | `context.ttlSeconds` | `300` | 同一玩家对话保留时间 |
 | `context.maxMessages` | `8` | 最多带多少条历史消息 |
+| `modCheck.enabled` | `true` | 严格模组校验；客户端多/少一个都拒绝 |
+| `modCheck.manifestPath` | `Plugins/AiRelay/modlist.json` | 服务端清单路径 |
 
 ### “终端”是哪里？
 
@@ -422,6 +424,34 @@ AI 会以“建造讲解师”的身份，结合当前编辑器里的部件数�
 !ai 这架飞机怎么样？
 !ai 那机翼面积够吗？     # 会记得上一句在说这架飞机
 ```
+
+### 严格模组校验
+
+客户端 BdaRelay 0.4+ 启动时会扫描 `GameData`：
+
+- 顶层模组文件夹列表；
+- 所有 `*.dll` 的相对路径 + SHA256。
+
+它通过 LMP ModApi 通道 `ModCheck` 把清单发给服务端；服务端用
+`modlist.json` 严格比对，**多一个模组、少一个模组、改一个 DLL 都会失败**。
+
+失败时客户端显示全屏红色警告，列出缺少/多出/被修改的项，**30 秒后自动退出 KSP**；
+90 秒内连不上服务端也会失败。
+
+生成服务端清单（在服务器上运行，指向一个“标准 KSP 安装”）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\generate-modlist.ps1 `
+  -KspDir "D:\...\Kerbal Space Program" `
+  -OutFile "C:\LMPServer\Plugins\AiRelay\modlist.json"
+```
+
+注意：
+
+- 清单按**模组文件夹 + DLL 哈希**严格比较；不比较 cfg/patches 等非 DLL 文件；
+- 玩家必须安装完全相同的模组集合；
+- 标准 KSP 安装里要包含最终版 `BdaRelay.dll`，生成清单后再分发给玩家；
+- 服务端 `modCheck.enabled=false` 可关闭，但会失去严格校验。
 
 ---
 
