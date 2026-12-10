@@ -62,6 +62,13 @@ namespace BdaRelay
 
         private void Update()
         {
+            if (_failed)
+            {
+                if (Time.realtimeSinceStartup >= _quitAt)
+                    Application.Quit();
+                return;
+            }
+
             if (_done) return;
 
             if (Time.realtimeSinceStartup >= _nextSendTime)
@@ -69,9 +76,6 @@ namespace BdaRelay
 
             if (Time.realtimeSinceStartup >= _deadline)
                 Fail("无法连接服务器完成模组校验。\n请确认 LMP 已连接，且服务器已配置 modlist.json。");
-
-            if (_failed && Time.realtimeSinceStartup >= _quitAt)
-                Application.Quit();
         }
 
         private void SendRequest()
