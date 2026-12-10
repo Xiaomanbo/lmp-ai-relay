@@ -1,0 +1,29 @@
+# 构建产物
+build/
+dist/
+release/
+vendor/
+client/dist-client/
+client/bin/
+client/obj/
+bin/
+obj/
+
+# 运行时数据/备份/研究资料
+backup/
+tmp/
+ref3/
+client-ref/
+
+# 本地工具链（MinGit 等，不入库）
+tools/git/
+tools/pylibs/
+
+# IDE
+.vs/
+*.user
+
+# 发布包/备份文件
+*.zip
+*.bak
+*.pdb

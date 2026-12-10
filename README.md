@@ -1,0 +1,450 @@
+# LmpAiRelay — LMP 服务端 AI 观察插件
+
+让 AI 看见 KSP 多人服务器里的玩家飞船遥测，并由 AI 判断“此刻要不要说一句话”，
+再把这句话输出到服务器终端（可选：同时发到游戏内聊天）。
+
+- 适用服务端：**LunaMultiplayer 0.29.2 / .NET 6**（本机已验证）
+- 客户端：**不需要**安装任何额外 Mod；插件完全跑在服务端
+- 依赖：只使用 .NET 6 BCL + LMP 自带的 `Server.dll`，不引入第三方 NuGet 包
+
+---
+
+## 1. 它做什么
+
+每个检查周期（默认 60 秒）：
+
+1. 从 `Server.System.VesselStoreSystem.CurrentVessels` 读取飞船遥测；
+2. 从 `ServerContext.Clients` 读取在线玩家；
+3. 组装一份 JSON 快照（玩家、飞船名称/类型/轨道/高度/归属等）；
+4. 调用 OpenAI 兼容的 `/chat/completions` 接口；
+5. 解析 AI 返回的 `{"should_send": true/false, "message": "..."}`；
+6. 如果 `should_send=true`，经过本地频率限制后：
+   - 输出到服务器控制台/日志（默认开启）；
+   - 可选广播到 LMP 游戏内聊天（默认关闭）。
+
+插件不会修改存档、不会踢人、不会执行 AI 返回的任何指令，只读取遥测并输出文本。
+
+---
+
+## 2. 文件
+
+```
+lmp-ai-plugin/
+├─ src/
+│  ├─ Plugin.cs        # ILmpPlugin 实现：生命周期、遥测采集、频率限制、输出
+│  ├─ AiClient.cs      # OpenAI 兼容 HTTP 客户端、Prompt、JSON 解析
+│  ├─ Config.cs        # config.json 读写、默认值、API Key 解析
+│  ├─ Models.cs        # 发给 AI 的快照 DTO
+│  └─ AssemblyInfo.cs
+├─ tests/Harness.cs    # 冒烟测试（加载插件、解析器、mock AI 服务）
+├─ build.ps1           # 无需安装 SDK 的编译脚本（自带 Roslyn）
+├─ run-tests.ps1
+├─ LmpAiRelay.csproj   # 有 .NET 6 SDK 时可直接 dotnet build
+├─ config.example.json
+└─ dist/
+   ├─ LmpAiRelay.dll   # 编译好的插件
+   └─ config.json      # 默认配置（复制到服务端后填写 Key）
+```
+
+---
+
+## 3. 安装
+
+1. 把 `dist/LmpAiRelay.dll` 复制到服务端：
+
+   ```
+   C:\LMPServer\Plugins\LmpAiRelay.dll
+   ```
+
+2. 把 `dist/config.json` 复制到：
+
+   ```
+   C:\LMPServer\Plugins\AiRelay\config.json
+   ```
+
+3. 编辑 `config.json`，至少填写 AI 接口和 Key：
+
+   ```json
+   "ai": {
+     "baseUrl": "https://api.deepseek.com/v1",
+     "model": "deepseek-chat",
+     "apiKey": "sk-你的key"
+   }
+   ```
+
+   也可以不写 `apiKey`，改为设置环境变量 `LMP_AI_API_KEY`（推荐，避免 Key 落在配置文件里）。
+
+4. 重启 LMP 服务端。日志出现下面内容即加载成功：
+
+   ```
+   [Info]: [AiRelay] 配置路径: ...\Plugins\AiRelay\config.json
+   [Info]: [AiRelay] 已启动：每 60s 检查一次，模型 deepseek-chat，接口 ...
+   ```
+
+5. 服务器里有人在线、且飞船有遥测后，等待一个检查周期即可看到 AI 消息。
+
+> 首次启动会自动生成默认 `config.json`（如果不存在）。生成后请填写 Key 再重启，或直接改文件等待热重载。
+
+---
+
+## 4. 配置说明
+
+配置支持热重载：保存 `config.json` 后，下一个检查周期自动生效，不需要重启。
+
+| 字段 | 默认 | 说明 |
+|---|---|---|
+| `enabled` | `true` | 总开关 |
+| `checkIntervalSeconds` | `60` | 每隔多少秒检查/请求一次，最小 10 |
+| `minSecondsBetweenMessages` | `180` | 两条消息之间的硬性最小间隔 |
+| `maxMessagesPerHour` | `8` | 每小时最多发几条 |
+| `maxApiCallsPerHour` | `30` | 每小时最多调用几次 AI（控制成本） |
+| `activeVesselWindowSeconds` | `900` | 多久内有遥测才算“活动飞船” |
+| `onlyActiveVessels` | `true` | 只把活动飞船发给 AI；刚启动无遥测时自动放宽 |
+| `maxVessels` | `25` | 快照里最多几艘飞船，防止 prompt 过大 |
+| `onlyWhenPlayersOnline` | `true` | 无人在线时不调用 AI，省 token |
+| `ai.baseUrl` | `https://api.deepseek.com/v1` | OpenAI 兼容接口根地址 |
+| `ai.chatCompletionsPath` | `/chat/completions` | 也可直接写完整 URL |
+| `ai.model` | `deepseek-chat` | 模型名 |
+| `ai.apiKey` | `""` | 支持明文、`env:NAME`、`${NAME}`；留空读环境变量 |
+| `ai.apiKeyEnvironmentVariable` | `LMP_AI_API_KEY` | 未填 `apiKey` 时读取的环境变量 |
+| `ai.temperature` | `0.8` | 0–2 |
+| `ai.maxTokens` | `220` | 单次回复上限 |
+| `ai.timeoutSeconds` | `45` | HTTP 超时 |
+| `ai.useJsonMode` | `true` | 请求 `response_format=json_object`；服务端 400 时自动去掉重试 |
+| `ai.plainTextFallback` | `false` | 模型不返回 JSON 时，是否把整段文本当消息 |
+| `ai.systemPrompt` | 中文任务控制提示词 | 可自行修改人设/规则 |
+| `ai.extraHeaders` | `{}` | 额外请求头，例如某些中转服务需要 |
+| `output.console` | `true` | 输出到服务器控制台 + `logs/` |
+| `output.gameChat` | `false` | 同时广播到游戏内 LMP 聊天 |
+| `output.prefix` | `[AI]` | 消息前缀 |
+| `output.maxMessageLength` | `240` | 控制台显示的字符上限 |
+| `output.maxMessageBytes` | `128` | 游戏内聊天单条 UTF-8 字节上限；超出会自动拆成多条发送 |
+| `filter.excludedVesselTypes` | Debris/Flag/SpaceObject/Unknown | 不发给 AI 的飞船类型 |
+| `commentator.enabled` | `true` | BDA 战况解说模式；无战斗事件时不调用 AI |
+| `commentator.minSecondsBetweenMessages` | `20` | 解说模式下两条播报的最小间隔 |
+| `commentator.maxMessagesPerHour` | `30` | 解说模式每小时最多播报几条 |
+| `commentator.onlyWhenEvents` | `true` | 只有检测到击毁/受损/缠斗才调用 AI |
+| `commentator.dogfightDistanceM` | `5000` | 两架 BDA 战机多近算缠斗 |
+| `qa.enabled` | `true` | `!bda` 玩法问答开关 |
+| `qa.chatCommand` | `!bda` | 问答命令前缀 |
+| `qa.cooldownSeconds` | `10` | 问答冷却 |
+| `qa.maxPerHour` | `30` | 每小时最多问答次数 |
+
+### “终端”是哪里？
+
+- `output.console=true`：写到服务端控制台，同时进入 `C:\LMPServer\logs\lmpserver_*.log`。
+- `output.gameChat=true`：通过 `MessageQueuer.SendToAllClients<ChatSrvMsg>` 广播到所有客户端聊天窗口，
+  发送者显示为 `GeneralSettings.SettingsStore.ConsoleIdentifier`（默认 `KSC RADIO`）。
+
+LMP 单条聊天消息上限约 128 字节（UTF-8，中文通常 3 字节/字）。插件会按字节安全拆分：
+每条都不超过 `output.maxMessageBytes`（默认 128），不会把中文或 emoji 截断成乱码。
+例如 AI 返回一条 200 字节的中文，会被拆成 2 条依次发送。
+
+两个可以同时开。只想让 AI 说话给玩家看，就把 `gameChat` 设为 `true`。
+
+---
+
+## 4.1 主动触发（不等 60 秒）
+
+安装后有三种触发方式：
+
+### 服务器控制台
+
+```
+/ai            # 立即评估一次，AI 仍可能选择沉默
+/ai force      # 强制 AI 现在说一句（测试链路最方便）
+/ai 你好       # 附带文本，AI 用中文回复
+/ai hello      # 附带文本，AI 用英文回复
+/ai force 你好 # 强制发言 + 中文
+/ai status     # 查看启用状态、玩家数、API/消息计数
+/ai help
+```
+
+### 游戏内聊天
+
+```
+!ai
+!ai force
+!ai 你好
+!ai hello
+!ai force 你好
+!ai status
+```
+
+命令消息会被插件拦截，不会当成普通聊天发出去；命令反馈和 AI 消息都通过
+`MessageQueuer.SendToAllClients<ChatSrvMsg>` 全服广播，效果等同于服务器 `/say`，不会私聊。
+用 `manualTrigger.allowedPlayers` 可以限制只有指定玩家能用，留空表示所有已认证玩家。
+如果不想让“状态/冷却”等命令反馈也广播，把 `replyInChat` 设为 `false`。
+
+### 定时自动
+
+就是前面说的每 `checkIntervalSeconds` 秒自动检查一次。
+
+`/ai force` 会绕过“每小时消息上限 / 重复消息 / 冷却”，但仍然受
+`maxApiCallsPerHour` 限制，适合第一次安装时验证 API Key 和输出。
+
+相关配置：
+
+```json
+"manualTrigger": {
+  "enabled": true,
+  "enableConsoleCommand": true,
+  "enableChatCommand": true,
+  "chatCommand": "!ai",
+  "cooldownSeconds": 15,
+  "allowedPlayers": [],
+  "replyInChat": true
+}
+```
+
+---
+
+## 4.2 输出语言
+
+默认是**简体中文**；只有玩家主动触发并且附带文本时，才由那段文本决定语言：
+
+- 自动轮询：中文；
+- `!ai` / `!ai force`（不带文本）：中文；
+- `!ai 你好`：中文；
+- `!ai hello`：英文；
+- `!ai force 你好`：强制发言 + 中文；
+- `!ai force hello`：强制发言 + 英文。
+
+插件把主动触发时附带的文本放进快照的 `userInput`，并在系统提示末尾追加一条
+最高优先级的语言规则：默认中文，`userInput` 非空时改用该文本的语言。
+玩家名、飞船名保持原样。
+
+---
+
+## 4.3 BDA 讲解师
+
+### 玩法问答
+
+玩家在游戏聊天里提问：
+
+```
+!bda 导弹怎么锁定目标？
+!bda how do I flare a missile?
+```
+
+控制台：
+
+```
+/bda AIM-120 的不可逃逸区怎么判断？
+```
+
+回答会用提问的语言，并通过 `/say` 全服广播，单条不超过 128 字节。
+`qa.enabled=false` 可关闭。
+
+### 战况解说
+
+`commentator.enabled` 默认开启。每轮检查会分析活动飞船里的 BDA 模块：
+
+- `ModuleWeapon`：机炮数量；
+- `MissileLauncher`：导弹发射器数量；
+- `MissileFire`：火控；
+- `HitpointTracker`：HP / 剩余装甲。
+
+可检测的事件：
+
+- **destroyed**：飞船被移除，且移除原因包含 Destroyed/Killed/Crash/Exploded，或 `KillOnReceive`；
+- **damage**：部件数减少，或 `HitpointTracker` 的 HP 总量下降；
+- **dogfight**：两架 BDA 战机距离小于 `dogfightDistanceM`（默认 5 km）。
+
+只有检测到事件时才调用 AI（`onlyWhenEvents=true`），解说冷却默认 20 秒，
+每小时最多 30 条，避免刷屏。
+
+### 限制
+
+- LMP 服务端**没有可靠的“谁击杀了谁”**：只能确认某艘船被移除/受损，不能确认攻击者。
+  提示词明确要求 AI 不编造击杀者。
+- 伤害和部件损失按 `checkIntervalSeconds` 采样，可能有几秒到十几秒延迟。
+- 武器开火本身不是独立事件；解说依据的是状态变化、消失和距离。
+- 如果某艘 BDA 战机没有 `HitpointTracker` 或武器模块，可能只能被识别为普通飞船。
+
+配置示例：
+
+```json
+"commentator": {
+  "enabled": true,
+  "minSecondsBetweenMessages": 20,
+  "maxMessagesPerHour": 30,
+  "onlyWhenEvents": true,
+  "eventWindowSeconds": 60,
+  "dogfightDistanceM": 5000
+},
+"qa": {
+  "enabled": true,
+  "chatCommand": "!bda",
+  "cooldownSeconds": 10,
+  "maxPerHour": 30
+}
+```
+
+### 客户端数据（BDACombat 通道）
+
+服务端已经注册 LMP Mod 消息通道 `BDACombat`。安装了客户端插件后，服务端会收到：- 飞船操控者（以发送消息的 LMP 客户端为准）；
+- 当前目标、是否开火、是否被攻击；
+- BDA 的 HP/最大 HP、部件数、武器摘要；
+- 部件被摧毁、飞船被击毁，以及攻击者飞船 ID（如果客户端能拿到）。
+
+客户端消息格式（小端二进制，`BinaryWriter` 默认 UTF-8 字符串）：
+
+```
+byte version = 1
+byte type
+  type 1 OperatorState:
+    Guid vesselId, string vesselName, string controller, string crew, string team,
+    Guid targetId, string targetName, bool underAttack, bool firing,
+    float hp, float maxHp, int partCount, string weapons
+  type 2 PartDestroyed:
+    Guid vesselId, string vesselName, Guid attackerVesselId, string partName, string weapon
+  type 3 VesselDestroyed:
+    Guid vesselId, string vesselName, Guid attackerVesselId, string reason, string weapon
+```
+
+服务端会优先用 `attackerVesselId` 找操控者；找不到时，用 20 秒内“谁把该船设为目标”来推断，
+仍然无法确认时不会编造击杀者。
+
+### 没有客户端时测试
+
+控制台输入：
+
+```
+/bdatest
+/bdatest SomePlayer
+```
+
+会向 `BDACombat` 解析器注入一条伪造的“操控者 + 击毁”数据，然后立刻触发一次 AI 解说。
+它走的是和真实客户端完全相同的解析/事件/解说路径，只是不经过网络认证，适合在电脑进不了游戏时验证链路。
+
+### 客户端插件（BdaRelay）
+
+源码在 `client/`，编译产物安装到玩家端：
+
+```
+<KSP>\GameData\BdaRelay\BdaRelay.dll
+```
+
+客户端引用 KSP 程序集，BDA/LMP 用反射访问；构建需要 KSP 的 `KSP_x64_Data\Managed`，
+`-KspDir` 支持相对路径，也可以设置 `KSP_DIR`：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\client\build-client.ps1 -KspDir "..\..\Kerbal Space Program"
+```
+
+---
+
+## 5. AI 接口示例
+
+### DeepSeek
+
+```json
+"ai": {
+  "baseUrl": "https://api.deepseek.com/v1",
+  "model": "deepseek-chat",
+  "apiKey": "sk-..."
+}
+```
+
+### OpenAI
+
+```json
+"ai": {
+  "baseUrl": "https://api.openai.com/v1",
+  "model": "gpt-4o-mini"
+}
+```
+
+### 本地 Ollama（不用 Key）
+
+```json
+"ai": {
+  "baseUrl": "http://127.0.0.1:11434/v1",
+  "model": "qwen2.5:7b",
+  "apiKey": ""
+}
+```
+
+任何兼容 `POST /v1/chat/completions` 的服务都可以，只要返回
+`choices[0].message.content` 是约定的 JSON。
+
+---
+
+## 6. 自己编译
+
+### 方式 A：使用项目自带编译器（无需安装 .NET SDK）
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -ServerDir "C:\LMPServer"
+```
+
+首次运行会自动调用 `setup-vendor.ps1`，从 NuGet 下载约 26MB 的 Roslyn 编译器和 .NET 6
+引用程序集（只放在本地 `vendor/`，不会装进系统）。之后编译不再需要联网。
+
+输出 `dist/LmpAiRelay.dll` 和 `dist/config.json`。
+
+### 方式 B：使用 .NET 6 SDK
+
+```powershell
+dotnet build -c Release -p:LmpServerDir="C:\LMPServer"
+```
+
+> 必须引用**服务端实际运行的那份** `Server.dll`。LMP 升级后请重新编译。
+
+### 测试
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\run-tests.ps1
+```
+
+会验证：插件能被 .NET 6 加载并实现 `Server.Plugin.ILmpPlugin`、生命周期可调用、
+JSON 解析、AI 请求、`response_format` 400 自动降级重试。
+
+---
+
+## 7. 工作原理（给二次开发）
+
+插件实现 `Server.Plugin.ILmpPlugin`：
+
+- `OnServerStart()`：读配置、启动后台循环；
+- `OnMessageReceived(client, messageData)`：从 `messageData.Data as VesselBaseMsgData`
+  记录 `VesselId` 的最近活动时间和驾驶员；
+- 后台循环：`VesselStoreSystem.CurrentVessels` + `ServerContext.Clients` → 快照 → AI；
+- 发送聊天：
+
+  ```csharp
+  var data = ServerContext.ServerMessageFactory.CreateNewMessageData<ChatMsgData>();
+  data.From = GeneralSettings.SettingsStore.ConsoleIdentifier;
+  data.Text = text;
+  MessageQueuer.SendToAllClients<ChatSrvMsg>(data);
+  ```
+
+`OnUpdate()` 每 10ms 调用一次，所以里面**不做任何 I/O**，所有工作都在后台 Task。
+所有回调和循环都有 try/catch，异常只写日志，不会让服务端崩溃。
+
+---
+
+## 8. 安全与成本建议
+
+- 不要把 API Key 提交到公开仓库；优先用环境变量。
+- 默认 `onlyWhenPlayersOnline=true`、`maxApiCallsPerHour=30`，无人时零调用。
+- 只上传飞船遥测和玩家名，不上传存档、IP、Key。
+- AI 返回的文本只作为聊天/日志输出，不会被当作命令执行。
+- 如果服务端面向公网，建议把 `maxMessagesPerHour` 调低，避免刷屏。
+
+---
+
+## 9. 故障排查
+
+| 现象 | 检查 |
+|---|---|
+| 日志没有 `[AiRelay]` | DLL 是否在 `Plugins\`；服务端日志是否有 `Loading plugins...`；是否重启过 |
+| `插件在配置中已禁用` | `enabled` 是否为 `true` |
+| `未配置 API Key` | 填 `ai.apiKey` 或设置 `LMP_AI_API_KEY` |
+| AI 一直不发言 | `onlyWhenPlayersOnline`、玩家是否在线、飞船是否有遥测、`minSecondsBetweenMessages` |
+| `HTTP 400 response_format` | 已自动重试；若仍失败看日志里的响应体 |
+| 中文乱码 | `config.json` 用 UTF-8（无 BOM）保存 |
+| 升级 LMP 后加载失败 | 用新版 `Server.dll` 重新编译 |
+
+日志键值：`[AiRelay]`。

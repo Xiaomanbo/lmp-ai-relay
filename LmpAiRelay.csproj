@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <LangVersion>10</LangVersion>
+    <Nullable>disable</Nullable>
+    <AssemblyName>LmpAiRelay</AssemblyName>
+    <RootNamespace>LmpAiRelay</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+
+    <!-- 指向你的 LMP 服务端目录；可用 -p:LmpServerDir=... 覆盖 -->
+    <LmpServerDir Condition="'$(LmpServerDir)' == ''">C:\LMPServer</LmpServerDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="src\*.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="Server">
+      <HintPath>$(LmpServerDir)\Server.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="LunaConfigNode">
+      <HintPath>$(LmpServerDir)\LunaConfigNode.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Lidgren.Core">
+      <HintPath>$(LmpServerDir)\Lidgren.Core.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>$(LmpServerDir)\Newtonsoft.Json.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,1628 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using LmpCommon.Message.Data.Chat;
+using LmpCommon.Message.Data.Vessel;
+using LmpCommon.Message.Interface;
+using LmpCommon.Message.Server;
+using Server.Client;
+using Server.Command;
+using Server.Context;
+using Server.Log;
+using Server.Plugin;
+using Server.Server;
+using Server.Settings.Structures;
+using Server.System;
+using Server.System.Vessel.Classes;
+
+namespace LmpAiRelay
+{
+    /// <summary>
+    /// LMP 0.29.x 服务端插件：采集玩家飞船遥测 -> 交给 AI 判断 -> 按需输出到终端/游戏聊天。
+    ///
+    /// 设计约束：
+    /// - OnUpdate 每 10ms 调用一次，绝不做网络请求；所有工作都在后台 Task 中。
+    /// - 任何异常都只记录日志，不能让服务器崩溃。
+    /// - API Key、频率限制、输出开关全部由 config.json 控制。
+    /// </summary>
+    public sealed class AiRelayPlugin : ILmpPlugin
+    {
+        private const string Tag = "[AiRelay]";
+
+        private readonly AiClient _ai = new AiClient();
+        private readonly ConcurrentDictionary<Guid, DateTime> _vesselActivity = new ConcurrentDictionary<Guid, DateTime>();
+        private readonly ConcurrentDictionary<Guid, string> _vesselOwner = new ConcurrentDictionary<Guid, string>();
+
+        private readonly object _stateLock = new object();
+        private readonly Queue<DateTime> _apiCalls = new Queue<DateTime>();
+        private readonly Queue<DateTime> _sentMessages = new Queue<DateTime>();
+        private readonly List<string> _recentMessages = new List<string>();
+
+        private readonly ConcurrentDictionary<Guid, string> _vesselNames = new ConcurrentDictionary<Guid, string>();
+        private readonly ConcurrentDictionary<Guid, CombatState> _combatStates = new ConcurrentDictionary<Guid, CombatState>();
+        private readonly List<CombatEventSnapshot> _combatEvents = new List<CombatEventSnapshot>();
+        private readonly Dictionary<string, DateTime> _lastDogfightAt = new Dictionary<string, DateTime>();
+
+        private readonly Queue<DateTime> _qaCalls = new Queue<DateTime>();
+        private DateTime? _lastQaUtc;
+
+        private readonly ConcurrentDictionary<Guid, BdaOperatorState> _bdaOperators =
+            new ConcurrentDictionary<Guid, BdaOperatorState>();
+        private readonly ConcurrentDictionary<Guid, BdaTargetState> _bdaTargets =
+            new ConcurrentDictionary<Guid, BdaTargetState>();
+        private readonly ConcurrentDictionary<Guid, DateTime> _lastBdaKill =
+            new ConcurrentDictionary<Guid, DateTime>();
+        private DateTime _lastBdaLogUtc = DateTime.MinValue;
+
+        private PluginConfig _config = new PluginConfig();
+        private string _configPath;
+        private DateTime _configWriteUtc;
+        private DateTime? _lastMessageUtc;
+        private DateTime? _lastManualTriggerUtc;
+        private CancellationTokenSource _cts;
+        private Task _loop;
+        private Func<string, bool> _consoleCommandFunc;
+        private bool _consoleCommandRegistered;
+        private Func<string, bool> _bdaCommandFunc;
+        private bool _bdaCommandRegistered;
+        private Func<string, bool> _bdaTestCommandFunc;
+        private bool _bdaTestCommandRegistered;
+
+        public void OnServerStart()
+        {
+            try
+            {
+                _configPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Plugins", "AiRelay", "config.json");
+                var dir = Path.GetDirectoryName(_configPath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+                bool created;
+                _config = PluginConfig.LoadOrCreate(_configPath, out created);
+                _configWriteUtc = File.GetLastWriteTimeUtc(_configPath);
+
+                LunaLog.Info($"{Tag} 配置路径: {_configPath}" + (created ? "（已生成默认配置，请填写 API Key）" : ""));
+
+                if (!_config.Enabled)
+                {
+                    LunaLog.Warning($"{Tag} 插件在配置中已禁用（enabled=false）");
+                    return;
+                }
+
+                if (!_config.Output.Console && !_config.Output.GameChat)
+                    LunaLog.Warning($"{Tag} output.console 和 output.gameChat 都为 false，AI 消息不会显示");
+
+                UpdateConsoleCommandRegistration();
+
+                var apiKey = _config.ResolveApiKey();
+                if (string.IsNullOrWhiteSpace(apiKey) && !IsLocalUrl(_config.ResolveChatCompletionsUrl()))
+                    LunaLog.Warning($"{Tag} 未配置 API Key：请填写 ai.apiKey，或设置环境变量 " +
+                                    $"{_config.Ai.ApiKeyEnvironmentVariable}");
+
+                _cts = new CancellationTokenSource();
+                _loop = Task.Run(() => LoopAsync(_cts.Token));
+
+                try
+                {
+                    LmpModInterface.UnregisterModHandler("BDACombat");
+                    LmpModInterface.RegisterModHandler("BDACombat", OnBdaMessage);
+                    LunaLog.Info($"{Tag} 已注册 BDACombat 客户端消息通道");
+                }
+                catch (Exception e)
+                {
+                    LunaLog.Warning($"{Tag} 注册 BDACombat 通道失败: {e.Message}");
+                }
+
+                LunaLog.Info($"{Tag} 已启动：每 {_config.CheckIntervalSeconds}s 检查一次，模型 {_config.Ai.Model}，接口 {_config.ResolveChatCompletionsUrl()}");
+            }
+            catch (Exception e)
+            {
+                LunaLog.Error($"{Tag} 启动失败: {e}");
+            }
+        }
+
+        public void OnServerStop()
+        {
+            try
+            {
+                LmpModInterface.UnregisterModHandler("BDACombat");
+                UnregisterConsoleCommand();
+                _cts?.Cancel();
+                _loop?.Wait(TimeSpan.FromSeconds(3));
+            }
+            catch (Exception e)
+            {
+                LunaLog.Debug($"{Tag} 停止时出现异常: {e.Message}");
+            }
+            finally
+            {
+                _cts?.Dispose();
+                _cts = null;
+                _loop = null;
+                LunaLog.Info($"{Tag} 已停止");
+            }
+        }
+
+        public void OnUpdate()
+        {
+            // 每 10ms 调用，保持为空；不要在这里做 I/O 或 HTTP。
+        }
+
+        public void OnClientConnect(ClientStructure client)
+        {
+        }
+
+        public void OnClientAuthenticated(ClientStructure client)
+        {
+            try
+            {
+                LunaLog.Debug($"{Tag} 玩家已认证: {client?.PlayerName}");
+            }
+            catch
+            {
+                // ignored
+            }
+        }
+
+        public void OnClientDisconnect(ClientStructure client)
+        {
+        }
+
+        public void OnMessageReceived(ClientStructure client, IClientMessageBase messageData)
+        {
+            try
+            {
+                var data = messageData?.Data;
+
+                // BDA 玩法问答：!bda <问题>，拦截后广播回答。
+                if (TryHandleQaChat(client, data as ChatMsgData, messageData)) return;
+
+                // 聊天命令 !ai：只接受已认证玩家本人发送的消息，并拦截，避免命令刷屏。
+                if (data is ChatMsgData chat &&
+                    client != null && client.Authenticated &&
+                    !string.IsNullOrWhiteSpace(chat.Text) &&
+                    string.Equals(chat.From, client.PlayerName, StringComparison.Ordinal))
+                {
+                    var trigger = _config.ManualTrigger;
+                    if (trigger != null && trigger.Enabled && trigger.EnableChatCommand)
+                    {
+                        var command = string.IsNullOrWhiteSpace(trigger.ChatCommand) ? "!ai" : trigger.ChatCommand.Trim();
+                        var text = chat.Text.Trim();
+
+                        if (text.Equals(command, StringComparison.OrdinalIgnoreCase) ||
+                            text.StartsWith(command + " ", StringComparison.OrdinalIgnoreCase))
+                        {
+                            messageData.Handled = true;
+                            var args = text.Length > command.Length
+                                ? text.Substring(command.Length).Trim()
+                                : "";
+                            HandleManualCommand(args, client, "chat");
+                            return;
+                        }
+                    }
+                }
+
+                // 记录飞船最近一次遥测时间和驾驶员，用来判断“活动飞船”并标注归属。
+                var vesselMsg = data as VesselBaseMsgData;
+                if (vesselMsg == null) return;
+
+                if (data is VesselUpdateMsgData update && !string.IsNullOrWhiteSpace(update.Name))
+                    _vesselNames[vesselMsg.VesselId] = update.Name;
+
+                if (data is VesselRemoveMsgData remove)
+                    HandleVesselRemoved(remove);
+
+                var now = DateTime.UtcNow;
+                _vesselActivity[vesselMsg.VesselId] = now;
+
+                if (client != null && client.Authenticated && !string.IsNullOrWhiteSpace(client.PlayerName))
+                    _vesselOwner[vesselMsg.VesselId] = client.PlayerName;
+            }
+            catch
+            {
+                // 遥测钩子必须绝对安静
+            }
+        }
+
+        public void OnMessageSent(ClientStructure client, IServerMessageBase messageData)
+        {
+        }
+
+        private async Task LoopAsync(CancellationToken token)
+        {
+            while (!token.IsCancellationRequested)
+            {
+                var seconds = Math.Max(5, _config.CheckIntervalSeconds);
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(seconds), token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+
+                try
+                {
+                    ReloadConfigIfNeeded();
+                    await RunCycleAsync(token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (Exception e)
+                {
+                    LunaLog.Error($"{Tag} 轮询异常: {e}");
+                }
+            }
+        }
+
+        private async Task RunCycleAsync(
+            CancellationToken token,
+            bool manual = false,
+            bool force = false,
+            ClientStructure replyTo = null,
+            string userInput = null)
+        {
+            var cfg = _config;
+            if (!cfg.Enabled)
+            {
+                if (manual) Reply(replyTo, "插件已在配置中禁用");
+                return;
+            }
+
+            var now = DateTime.UtcNow;
+            var minSeconds = cfg.Commentator.Enabled
+                ? cfg.Commentator.MinSecondsBetweenMessages
+                : cfg.MinSecondsBetweenMessages;
+            var maxMessages = cfg.Commentator.Enabled
+                ? cfg.Commentator.MaxMessagesPerHour
+                : cfg.MaxMessagesPerHour;
+
+            lock (_stateLock)
+            {
+                Prune(_apiCalls, now);
+                Prune(_sentMessages, now);
+
+                if (!manual)
+                {
+                    if (cfg.OnlyWhenPlayersOnline && ServerContext.PlayerCount == 0) return;
+
+                    if (_lastMessageUtc.HasValue &&
+                        (now - _lastMessageUtc.Value).TotalSeconds < minSeconds)
+                        return;
+                }
+
+                if (_apiCalls.Count >= cfg.MaxApiCallsPerHour)
+                {
+                    if (manual) Reply(replyTo, $"已达到每小时 API 调用上限（{cfg.MaxApiCallsPerHour}）");
+                    return;
+                }
+            }
+
+            var snapshot = BuildSnapshot(cfg, now, userInput);
+            if (!manual && snapshot.Players.Count == 0 && cfg.OnlyWhenPlayersOnline) return;
+
+            if (cfg.Commentator.Enabled && cfg.Commentator.OnlyWhenEvents &&
+                snapshot.CombatEvents.Count == 0 && !manual && !force)
+            {
+                LunaLog.Debug($"{Tag} 解说模式：本轮没有战斗事件，跳过 AI 调用");
+                return;
+            }
+
+            lock (_stateLock)
+            {
+                _apiCalls.Enqueue(now);
+            }
+
+            var decision = await _ai.AskAsync(cfg, snapshot, token, force).ConfigureAwait(false);
+            ClearCombatEvents();
+
+            if (!decision.ShouldSend)
+            {
+                var detail = string.IsNullOrWhiteSpace(decision.Error) ? "" : "（" + decision.Error + "）";
+                if (!string.IsNullOrWhiteSpace(decision.Error) &&
+                    !decision.Error.StartsWith("AI 决定不发送", StringComparison.Ordinal))
+                    LunaLog.Warning($"{Tag} AI 未返回可发送消息: {decision.Error}");
+                else
+                    LunaLog.Debug($"{Tag} AI 判断此刻不需要发言");
+
+                if (manual) Reply(replyTo, "AI 判断此刻不需要发言" + detail);
+                return;
+            }
+
+            var message = (decision.Message ?? "").Trim();
+            if (message.Length == 0)
+            {
+                if (manual) Reply(replyTo, "AI 返回了空消息");
+                return;
+            }
+
+            lock (_stateLock)
+            {
+                Prune(_sentMessages, now);
+
+                // force 模式是管理员手动测试，允许跳过“每小时上限/重复消息”限制。
+                if (!force)
+                {
+                    if (_sentMessages.Count >= maxMessages)
+                    {
+                        LunaLog.Debug($"{Tag} 已达到每小时消息上限，丢弃本次消息");
+                        if (manual) Reply(replyTo, $"已达到每小时消息上限（{maxMessages}）");
+                        return;
+                    }
+
+                    if (_recentMessages.Any(m => SameMessage(m, message)))
+                    {
+                        LunaLog.Debug($"{Tag} 与最近消息重复，已丢弃");
+                        if (manual) Reply(replyTo, "与最近消息重复，已丢弃");
+                        return;
+                    }
+                }
+
+                _sentMessages.Enqueue(now);
+                _lastMessageUtc = now;
+                _recentMessages.Add(message);
+                if (_recentMessages.Count > 5) _recentMessages.RemoveAt(0);
+            }
+
+            Emit(cfg, message);
+        }
+
+        private ServerSnapshot BuildSnapshot(PluginConfig cfg, DateTime now, string userInput = null)
+        {
+            var snapshot = new ServerSnapshot
+            {
+                TimestampUtc = now.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture),
+                PlayerCount = ServerContext.PlayerCount,
+                UserInput = Clip(userInput, 300),
+                CommentatorMode = cfg.Commentator.Enabled
+            };
+
+            try
+            {
+                snapshot.ServerName = GeneralSettings.SettingsStore.ServerName ?? "KSP Server";
+            }
+            catch
+            {
+                snapshot.ServerName = "KSP Server";
+            }
+
+            try
+            {
+                foreach (var client in ServerContext.Clients.Values)
+                {
+                    if (client == null || !client.Authenticated) continue;
+                    snapshot.Players.Add(new PlayerSnapshot
+                    {
+                        Name = client.PlayerName ?? "Unknown",
+                        Status = client.PlayerStatus?.StatusText,
+                        Vessel = client.PlayerStatus?.VesselText
+                    });
+                }
+            }
+            catch (Exception e)
+            {
+                LunaLog.Debug($"{Tag} 读取玩家列表失败: {e.Message}");
+            }
+
+            var window = TimeSpan.FromSeconds(cfg.ActiveVesselWindowSeconds);
+            var candidates = new List<VesselCandidate>();
+
+            try
+            {
+                foreach (var pair in VesselStoreSystem.CurrentVessels)
+                {
+                    var id = pair.Key;
+                    var vessel = pair.Value;
+                    if (vessel == null) continue;
+
+                    var type = Field(vessel, "type") ?? "Unknown";
+                    if (IsExcluded(cfg, type)) continue;
+
+                    var active = _vesselActivity.TryGetValue(id, out var seen) &&
+                                 (now - seen) <= window;
+
+                    // 插件刚加载、还没有任何遥测时，放宽一次；之后只发活动飞船。
+                    if (cfg.OnlyActiveVessels && _vesselActivity.Count > 0 && !active) continue;
+
+                    var owner = _vesselOwner.TryGetValue(id, out var playerName) ? playerName : null;
+
+                    BdaOperatorState bda = null;
+                    if (_bdaOperators.TryGetValue(id, out var reported) &&
+                        (now - reported.LastSeenUtc).TotalSeconds < 20)
+                        bda = reported;
+
+                    if (bda != null && !string.IsNullOrWhiteSpace(bda.Controller))
+                        owner = bda.Controller;
+
+                    var info = new VesselSnapshot
+                    {
+                        Id = id.ToString(),
+                        Name = Field(vessel, "name") ?? "Unnamed",
+                        Type = type,
+                        Owner = owner,
+                        Body = SafeBody(vessel),
+                        Situation = Field(vessel, "sit") ?? Field(vessel, "situation"),
+                        Active = active,
+                        PartCount = SafePartCount(vessel),
+                        AltitudeM = Round(Number(Field(vessel, "alt")), 1),
+                        Latitude = Round(Number(Field(vessel, "lat")), 5),
+                        Longitude = Round(Number(Field(vessel, "lon")), 5),
+                        DistanceTravelledM = Round(Number(Field(vessel, "distanceTraveled")), 1),
+                        SemiMajorAxisM = Round(Number(Orbit(vessel, "SMA")), 1),
+                        Eccentricity = Round(Number(Orbit(vessel, "ECC")), 5),
+                        InclinationDeg = Round(Number(Orbit(vessel, "INC")), 3),
+                        ArgumentOfPeriapsisDeg = Round(Number(Orbit(vessel, "LPE")), 3),
+                        LongitudeOfAscendingNodeDeg = Round(Number(Orbit(vessel, "LAN")), 3),
+                        MeanAnomalyDeg = Round(Number(Orbit(vessel, "MNA")), 3)
+                    };
+
+                    if (bda != null)
+                    {
+                        info.BdaConnected = true;
+                        info.Operator = bda.Controller;
+                        info.BdaTarget = bda.TargetName;
+                        info.BdaFiring = bda.Firing;
+                        info.BdaUnderAttack = bda.UnderAttack;
+                        info.BdaHp = Math.Round(bda.Hp, 1);
+                        info.BdaMaxHp = Math.Round(bda.MaxHp, 1);
+                        if (bda.PartCount > 0) info.PartCount = bda.PartCount;
+                        if (string.IsNullOrWhiteSpace(info.Weapons) && !string.IsNullOrWhiteSpace(bda.Weapons))
+                            info.Weapons = bda.Weapons;
+                    }
+
+                    if (cfg.Commentator.Enabled)
+                        AnalyzeCombat(vessel, info);
+
+                    candidates.Add(new VesselCandidate(info, active, owner != null));
+                }
+            }
+            catch (Exception e)
+            {
+                LunaLog.Debug($"{Tag} 读取飞船列表失败: {e.Message}");
+            }
+
+            snapshot.Vessels = candidates
+                .OrderByDescending(c => c.Info.Active)
+                .ThenByDescending(c => c.HasOwner)
+                .ThenBy(c => c.Info.Name, StringComparer.OrdinalIgnoreCase)
+                .Take(cfg.MaxVessels)
+                .Select(c => c.Info)
+                .ToList();
+
+            if (cfg.Commentator.Enabled)
+                DetectCombatEvents(snapshot, now, cfg);
+
+            lock (_stateLock)
+            {
+                snapshot.RecentMessages = _recentMessages.ToList();
+                snapshot.SecondsSinceLastMessage = _lastMessageUtc.HasValue
+                    ? (int)Math.Max(0, (now - _lastMessageUtc.Value).TotalSeconds)
+                    : -1;
+            }
+
+            CleanupActivity(now, cfg.ActiveVesselWindowSeconds);
+            return snapshot;
+        }
+
+        private void Emit(PluginConfig cfg, string message)
+        {
+            // 防止 AI 输出换行/控制字符污染日志或聊天窗口。
+            message = string.Join(" ", (message ?? "")
+                .Split(new[] { '\r', '\n', '\t' }, StringSplitOptions.RemoveEmptyEntries)).Trim();
+            if (message.Length == 0) return;
+
+            var prefix = string.IsNullOrWhiteSpace(cfg.Output.Prefix) ? "[AI]" : cfg.Output.Prefix.Trim();
+            var text = (prefix + " " + message).Trim();
+
+            if (cfg.Output.Console)
+            {
+                var maxChars = Math.Max(40, cfg.Output.MaxMessageLength);
+                var consoleText = text.Length > maxChars ? text.Substring(0, maxChars - 1) + "…" : text;
+                LunaLog.Normal(consoleText);
+            }
+
+            if (cfg.Output.GameChat)
+            {
+                // LMP 聊天单条约 128 字节；按 UTF-8 字节拆分，保证每一条都不超限。
+                BroadcastChatText(text);
+            }
+        }
+
+        /// <summary>
+        /// 和服务器 /say 一样：广播给所有客户端，不走私聊。
+        /// </summary>
+        private void BroadcastChatText(string text)
+        {
+            var maxBytes = Math.Max(32, _config.Output.MaxMessageBytes);
+            foreach (var chunk in MessageSplitter.SplitByUtf8Bytes(text, maxBytes))
+                BroadcastToGameChat(chunk);
+        }
+
+        private static void BroadcastToGameChat(string text)
+        {
+            try
+            {
+                if (!ServerContext.ServerRunning) return;
+
+                var data = ServerContext.ServerMessageFactory.CreateNewMessageData<ChatMsgData>();
+                var from = GeneralSettings.SettingsStore.ConsoleIdentifier;
+                data.From = string.IsNullOrWhiteSpace(from) ? "AI" : from;
+                data.Text = text;
+                MessageQueuer.SendToAllClients<ChatSrvMsg>(data);
+
+                LunaLog.Debug($"{Tag} 已广播到游戏聊天: {text}");
+            }
+            catch (Exception e)
+            {
+                LunaLog.Error($"{Tag} 广播游戏聊天失败: {e.Message}");
+            }
+        }
+
+        private void UpdateConsoleCommandRegistration()
+        {
+            try
+            {
+                var trigger = _config.ManualTrigger;
+                var aiWanted = _config.Enabled && trigger != null && trigger.Enabled && trigger.EnableConsoleCommand;
+
+                if (aiWanted && !_consoleCommandRegistered)
+                {
+                    _consoleCommandFunc = OnConsoleAiCommand;
+                    var definition = new CommandDefinition(
+                        "ai",
+                        _consoleCommandFunc,
+                        "Ask LmpAiRelay to evaluate now. Usage: /ai [force] [text] | /ai status");
+
+                    if (CommandHandler.Commands.TryAdd("ai", definition))
+                    {
+                        _consoleCommandRegistered = true;
+                        LunaLog.Info($"{Tag} 已注册控制台命令 /ai（/ai force 强制发言，/ai status 查看状态）");
+                    }
+                    else
+                    {
+                        LunaLog.Warning($"{Tag} 控制台命令 /ai 已被其他插件占用，聊天命令仍可用");
+                    }
+                }
+                else if (!aiWanted && _consoleCommandRegistered)
+                {
+                    RemoveConsoleCommand("ai", _consoleCommandFunc);
+                    _consoleCommandRegistered = false;
+                    _consoleCommandFunc = null;
+                }
+
+                var qaWanted = _config.Enabled && _config.Qa != null && _config.Qa.Enabled;
+                if (qaWanted && !_bdaCommandRegistered)
+                {
+                    _bdaCommandFunc = OnConsoleBdaCommand;
+                    var definition = new CommandDefinition(
+                        "bda",
+                        _bdaCommandFunc,
+                        "Ask the BDArmory coach a question. Usage: /bda <question>");
+
+                    if (CommandHandler.Commands.TryAdd("bda", definition))
+                    {
+                        _bdaCommandRegistered = true;
+                        LunaLog.Info($"{Tag} 已注册控制台命令 /bda（BDA 玩法问答）");
+                    }
+                    else
+                    {
+                        LunaLog.Warning($"{Tag} 控制台命令 /bda 已被其他插件占用，聊天命令仍可用");
+                    }
+                }
+                else if (!qaWanted && _bdaCommandRegistered)
+                {
+                    RemoveConsoleCommand("bda", _bdaCommandFunc);
+                    _bdaCommandRegistered = false;
+                    _bdaCommandFunc = null;
+                }
+
+                if (!_bdaTestCommandRegistered)
+                {
+                    _bdaTestCommandFunc = OnConsoleBdaTestCommand;
+                    var definition = new CommandDefinition(
+                        "bdatest",
+                        _bdaTestCommandFunc,
+                        "Inject a fake BDACombat kill packet. Usage: /bdatest [player]");
+
+                    if (CommandHandler.Commands.TryAdd("bdatest", definition))
+                    {
+                        _bdaTestCommandRegistered = true;
+                        LunaLog.Info($"{Tag} 已注册测试命令 /bdatest");
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                LunaLog.Debug($"{Tag} 注册控制台命令失败: {e.Message}");
+            }
+        }
+
+        private static void RemoveConsoleCommand(string name, Func<string, bool> handler)
+        {
+            try
+            {
+                if (CommandHandler.Commands.TryGetValue(name, out var existing) &&
+                    existing.Func == handler)
+                    CommandHandler.Commands.TryRemove(name, out _);
+            }
+            catch
+            {
+                // ignored
+            }
+        }
+
+        private void UnregisterConsoleCommand()
+        {
+            RemoveConsoleCommand("ai", _consoleCommandFunc);
+            RemoveConsoleCommand("bda", _bdaCommandFunc);
+            RemoveConsoleCommand("bdatest", _bdaTestCommandFunc);
+            _consoleCommandRegistered = false;
+            _consoleCommandFunc = null;
+            _bdaCommandRegistered = false;
+            _bdaCommandFunc = null;
+            _bdaTestCommandRegistered = false;
+            _bdaTestCommandFunc = null;
+        }
+
+        private bool OnConsoleAiCommand(string args)
+        {
+            HandleManualCommand(args, null, "console");
+            return true;
+        }
+
+        private bool OnConsoleBdaCommand(string args)
+        {
+            HandleQaQuestion(args, null, "console");
+            return true;
+        }
+
+        private bool OnConsoleBdaTestCommand(string args)
+        {
+            try
+            {
+                var player = string.IsNullOrWhiteSpace(args) ? "TestPilot" : args.Trim();
+                var attackerId = Guid.NewGuid();
+                var targetId = Guid.NewGuid();
+
+                var operatorPacket = BuildBdaOperatorPacket(
+                    attackerId, "Test Attacker", player, Guid.Empty, "", true, 100f, 100f, 42, "机炮x2");
+                OnBdaMessage(null, operatorPacket, operatorPacket.Length);
+
+                var killPacket = BuildBdaKillPacket(
+                    targetId, "Target Dummy", attackerId, "Destroyed", "20mm");
+                OnBdaMessage(null, killPacket, killPacket.Length);
+
+                LunaLog.Normal($"{Tag} 已注入伪造 BDA 数据：{player} 击毁 Target Dummy");
+
+                var cts = _cts;
+                if (cts != null)
+                {
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await RunCycleAsync(cts.Token, true, true, null, null).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                        }
+                        catch (Exception e)
+                        {
+                            LunaLog.Error($"{Tag} 测试解说失败: {e}");
+                        }
+                    });
+                }
+
+                return true;
+            }
+            catch (Exception e)
+            {
+                LunaLog.Error($"{Tag} 注入测试数据失败: {e}");
+                return false;
+            }
+        }
+
+        private static byte[] BuildBdaOperatorPacket(
+            Guid vesselId,
+            string vesselName,
+            string controller,
+            Guid targetId,
+            string targetName,
+            bool firing,
+            float hp,
+            float maxHp,
+            int partCount,
+            string weapons)
+        {
+            using (var stream = new MemoryStream())
+            using (var writer = new BinaryWriter(stream, Encoding.UTF8))
+            {
+                writer.Write((byte)1);
+                writer.Write((byte)1);
+                writer.Write(vesselId.ToByteArray());
+                writer.Write(vesselName ?? "");
+                writer.Write(controller ?? "");
+                writer.Write("");
+                writer.Write("");
+                writer.Write(targetId.ToByteArray());
+                writer.Write(targetName ?? "");
+                writer.Write(false);
+                writer.Write(firing);
+                writer.Write(hp);
+                writer.Write(maxHp);
+                writer.Write(partCount);
+                writer.Write(weapons ?? "");
+                writer.Flush();
+                return stream.ToArray();
+            }
+        }
+
+        private static byte[] BuildBdaKillPacket(
+            Guid vesselId,
+            string vesselName,
+            Guid attackerId,
+            string reason,
+            string weapon)
+        {
+            using (var stream = new MemoryStream())
+            using (var writer = new BinaryWriter(stream, Encoding.UTF8))
+            {
+                writer.Write((byte)1);
+                writer.Write((byte)3);
+                writer.Write(vesselId.ToByteArray());
+                writer.Write(vesselName ?? "");
+                writer.Write(attackerId.ToByteArray());
+                writer.Write(reason ?? "");
+                writer.Write(weapon ?? "");
+                writer.Flush();
+                return stream.ToArray();
+            }
+        }
+
+        private bool TryHandleQaChat(ClientStructure client, ChatMsgData chat, IClientMessageBase messageData)
+        {
+            try
+            {
+                var qa = _config.Qa;
+                if (qa == null || !qa.Enabled || chat == null || client == null || !client.Authenticated) return false;
+                if (string.IsNullOrWhiteSpace(chat.Text) ||
+                    !string.Equals(chat.From, client.PlayerName, StringComparison.Ordinal))
+                    return false;
+
+                var command = string.IsNullOrWhiteSpace(qa.ChatCommand) ? "!bda" : qa.ChatCommand.Trim();
+                var text = chat.Text.Trim();
+                if (!text.Equals(command, StringComparison.OrdinalIgnoreCase) &&
+                    !text.StartsWith(command + " ", StringComparison.OrdinalIgnoreCase))
+                    return false;
+
+                messageData.Handled = true;
+                var question = text.Length > command.Length
+                    ? text.Substring(command.Length).Trim()
+                    : "";
+                HandleQaQuestion(question, client, "chat");
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private void HandleQaQuestion(string question, ClientStructure client, string source)
+        {
+            try
+            {
+                var cfg = _config;
+                var qa = cfg.Qa;
+
+                if (!cfg.Enabled || qa == null || !qa.Enabled)
+                {
+                    Reply(client, "BDA 问答已在配置中禁用");
+                    return;
+                }
+
+                question = (question ?? "").Trim();
+                if (question.Length == 0)
+                {
+                    Reply(client, "用法: !bda <问题>，例如 !bda 导弹怎么锁定目标？");
+                    return;
+                }
+
+                var now = DateTime.UtcNow;
+                lock (_stateLock)
+                {
+                    Prune(_qaCalls, now);
+
+                    if (_lastQaUtc.HasValue &&
+                        (now - _lastQaUtc.Value).TotalSeconds < qa.CooldownSeconds)
+                    {
+                        var remain = qa.CooldownSeconds - (now - _lastQaUtc.Value).TotalSeconds;
+                        Reply(client, $"问答冷却中，还需 {Math.Ceiling(remain)} 秒");
+                        return;
+                    }
+
+                    if (_qaCalls.Count >= qa.MaxPerHour)
+                    {
+                        Reply(client, $"已达到每小时问答上限（{qa.MaxPerHour}）");
+                        return;
+                    }
+
+                    _qaCalls.Enqueue(now);
+                    _lastQaUtc = now;
+                }
+
+                var cts = _cts;
+                if (cts == null)
+                {
+                    Reply(client, "插件未运行");
+                    return;
+                }
+
+                LunaLog.Debug($"{Tag} BDA 问答（来源={source}）: {question}");
+
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var snapshot = BuildSnapshot(cfg, now, question);
+                        var decision = await _ai.AskAsync(cfg, snapshot, cts.Token, true, true)
+                            .ConfigureAwait(false);
+
+                        if (!decision.ShouldSend || string.IsNullOrWhiteSpace(decision.Message))
+                        {
+                            LunaLog.Warning($"{Tag} BDA 问答失败: {decision.Error}");
+                            Reply(client, "BDA 问答失败: " + (decision.Error ?? "AI 未返回内容"));
+                            return;
+                        }
+
+                        Emit(cfg, decision.Message);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // 服务端正在停止
+                    }
+                    catch (Exception e)
+                    {
+                        LunaLog.Error($"{Tag} BDA 问答异常: {e}");
+                        Reply(client, "BDA 问答异常: " + e.Message);
+                    }
+                });
+            }
+            catch (Exception e)
+            {
+                LunaLog.Error($"{Tag} 处理 BDA 问答失败: {e}");
+                Reply(client, "BDA 问答失败: " + e.Message);
+            }
+        }
+
+        /// <summary>
+        /// BDACombat 客户端协议 v1：
+        /// byte version, byte type
+        /// type 1 OperatorState: Guid vesselId, string name, controller, crew, team,
+        ///                       Guid targetId, string targetName, bool underAttack, bool firing,
+        ///                       float hp, float maxHp, int partCount, string weapons
+        /// type 2 PartDestroyed: Guid vesselId, string name, Guid attackerId, string partName, string weapon
+        /// type 3 VesselDestroyed: Guid vesselId, string name, Guid attackerId, string reason, string weapon
+        /// </summary>
+        private void OnBdaMessage(ClientStructure client, byte[] data, int numBytes)
+        {
+            try
+            {
+                if (data == null || numBytes < 2) return;
+
+                var length = Math.Min(numBytes, data.Length);
+                using (var stream = new MemoryStream(data, 0, length))
+                using (var reader = new BinaryReader(stream, Encoding.UTF8))
+                {
+                    var version = reader.ReadByte();
+                    if (version != 1) return;
+
+                    var type = reader.ReadByte();
+
+                    if (type == 1 && (DateTime.UtcNow - _lastBdaLogUtc).TotalSeconds >= 60)
+                    {
+                        _lastBdaLogUtc = DateTime.UtcNow;
+                        LunaLog.Info($"{Tag} 收到 BDACombat 客户端数据（{client?.PlayerName ?? "unknown"}）");
+                    }
+
+                    switch (type)
+                    {
+                        case 1:
+                            HandleBdaOperator(reader, client);
+                            break;
+                        case 2:
+                            HandleBdaPartDestroyed(reader);
+                            break;
+                        case 3:
+                            HandleBdaVesselDestroyed(reader);
+                            break;
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                LunaLog.Debug($"{Tag} 解析 BDACombat 消息失败: {e.Message}");
+            }
+        }
+
+        private void HandleBdaOperator(BinaryReader reader, ClientStructure client)
+        {
+            var vesselId = ReadBdaGuid(reader);
+            if (vesselId == Guid.Empty) return;
+
+            var vesselName = ReadBdaString(reader);
+            var controller = ReadBdaString(reader);
+            if (string.IsNullOrWhiteSpace(controller) && client != null) controller = client.PlayerName;
+            var crew = ReadBdaString(reader);
+            var team = ReadBdaString(reader);
+            var targetId = ReadBdaGuid(reader);
+            var targetName = ReadBdaString(reader);
+            var underAttack = reader.ReadBoolean();
+            var firing = reader.ReadBoolean();
+            var hp = reader.ReadSingle();
+            var maxHp = reader.ReadSingle();
+            var partCount = reader.ReadInt32();
+            var weapons = ReadBdaString(reader);
+
+            _bdaOperators[vesselId] = new BdaOperatorState
+            {
+                VesselName = vesselName,
+                Controller = controller,
+                Crew = crew,
+                Team = team,
+                TargetId = targetId,
+                TargetName = targetName,
+                UnderAttack = underAttack,
+                Firing = firing,
+                Hp = hp,
+                MaxHp = maxHp,
+                PartCount = partCount,
+                Weapons = weapons,
+                LastSeenUtc = DateTime.UtcNow
+            };
+
+            if (!string.IsNullOrWhiteSpace(vesselName)) _vesselNames[vesselId] = vesselName;
+            if (!string.IsNullOrWhiteSpace(controller)) _vesselOwner[vesselId] = controller;
+
+            if (targetId != Guid.Empty)
+            {
+                _bdaTargets[targetId] = new BdaTargetState
+                {
+                    AttackerId = vesselId,
+                    AttackerController = controller,
+                    SeenUtc = DateTime.UtcNow
+                };
+            }
+        }
+
+        private void HandleBdaPartDestroyed(BinaryReader reader)
+        {
+            var vesselId = ReadBdaGuid(reader);
+            var vesselName = ReadBdaString(reader);
+            var attackerId = ReadBdaGuid(reader);
+            var partName = ReadBdaString(reader);
+            var weapon = ReadBdaString(reader);
+
+            var actor = ResolveBdaController(attackerId);
+            var detail = string.IsNullOrWhiteSpace(partName) ? "部件被摧毁" : partName;
+            if (!string.IsNullOrWhiteSpace(weapon)) detail += "（" + weapon + "）";
+
+            AddCombatEvent("damage", actor, vesselName, detail, 0);
+        }
+
+        private void HandleBdaVesselDestroyed(BinaryReader reader)
+        {
+            var vesselId = ReadBdaGuid(reader);
+            var vesselName = ReadBdaString(reader);
+            var attackerId = ReadBdaGuid(reader);
+            var reason = ReadBdaString(reader);
+            var weapon = ReadBdaString(reader);
+
+            if (vesselId != Guid.Empty && _lastBdaKill.TryGetValue(vesselId, out var last) &&
+                (DateTime.UtcNow - last).TotalSeconds < 15)
+                return;
+
+            if (vesselId != Guid.Empty) _lastBdaKill[vesselId] = DateTime.UtcNow;
+
+            var actor = ResolveBdaController(attackerId);
+            if (actor == null && vesselId != Guid.Empty &&
+                _bdaTargets.TryGetValue(vesselId, out var target) &&
+                (DateTime.UtcNow - target.SeenUtc).TotalSeconds < 20)
+                actor = target.AttackerController;
+
+            var detail = string.IsNullOrWhiteSpace(reason) ? "被击毁" : reason;
+            if (!string.IsNullOrWhiteSpace(weapon)) detail += "（" + weapon + "）";
+
+            AddCombatEvent("destroyed", actor, vesselName, detail, 0);
+
+            if (vesselId != Guid.Empty)
+            {
+                _bdaOperators.TryRemove(vesselId, out _);
+                _bdaTargets.TryRemove(vesselId, out _);
+            }
+        }
+
+        private string ResolveBdaController(Guid vesselId)
+        {
+            if (vesselId == Guid.Empty) return null;
+
+            if (_bdaOperators.TryGetValue(vesselId, out var state) &&
+                !string.IsNullOrWhiteSpace(state.Controller))
+                return state.Controller;
+
+            return _vesselOwner.TryGetValue(vesselId, out var owner) ? owner : null;
+        }
+
+        private static Guid ReadBdaGuid(BinaryReader reader)
+        {
+            var bytes = reader.ReadBytes(16);
+            return bytes.Length == 16 ? new Guid(bytes) : Guid.Empty;
+        }
+
+        private static string ReadBdaString(BinaryReader reader)
+        {
+            return reader.ReadString() ?? "";
+        }
+
+        private sealed class BdaOperatorState
+        {
+            public string VesselName { get; set; }
+            public string Controller { get; set; }
+            public string Crew { get; set; }
+            public string Team { get; set; }
+            public Guid TargetId { get; set; }
+            public string TargetName { get; set; }
+            public bool UnderAttack { get; set; }
+            public bool Firing { get; set; }
+            public float Hp { get; set; }
+            public float MaxHp { get; set; }
+            public int PartCount { get; set; }
+            public string Weapons { get; set; }
+            public DateTime LastSeenUtc { get; set; }
+        }
+
+        private sealed class BdaTargetState
+        {
+            public Guid AttackerId { get; set; }
+            public string AttackerController { get; set; }
+            public DateTime SeenUtc { get; set; }
+        }
+
+        private void HandleVesselRemoved(VesselRemoveMsgData remove)
+        {
+            try
+            {
+                var reason = remove.Reason ?? "";
+                if (!IsCombatRemoval(reason) && !remove.KillOnReceive) return;
+
+                var id = remove.VesselId;
+                var name = _vesselNames.TryGetValue(id, out var known) ? known : "未知飞船";
+                if (name == "未知飞船" && VesselStoreSystem.CurrentVessels.TryGetValue(id, out var vessel))
+                    name = Field(vessel, "name") ?? name;
+
+                var owner = _vesselOwner.TryGetValue(id, out var player) ? player : null;
+                var detail = string.IsNullOrWhiteSpace(reason) ? "飞船消失" : "原因: " + reason;
+                AddCombatEvent("destroyed", owner, name, detail, 0);
+
+                _combatStates.TryRemove(id, out _);
+            }
+            catch
+            {
+                // ignored
+            }
+        }
+
+        private static bool IsCombatRemoval(string reason)
+        {
+            if (string.IsNullOrWhiteSpace(reason)) return false;
+            return reason.IndexOf("destroy", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   reason.IndexOf("kill", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   reason.IndexOf("crash", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   reason.IndexOf("explod", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private void AddCombatEvent(string type, string actor, string target, string detail, double distanceM)
+        {
+            lock (_stateLock)
+            {
+                _combatEvents.Add(new CombatEventSnapshot
+                {
+                    Type = type,
+                    TimeUtc = DateTime.UtcNow.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
+                    Actor = actor,
+                    Target = target,
+                    Detail = detail,
+                    DistanceM = Math.Round(distanceM, 0)
+                });
+
+                while (_combatEvents.Count > 20) _combatEvents.RemoveAt(0);
+            }
+        }
+
+        private void ClearCombatEvents()
+        {
+            lock (_stateLock) _combatEvents.Clear();
+        }
+
+        private static CombatState AnalyzeCombat(Vessel vessel, VesselSnapshot info)
+        {
+            try
+            {
+                var text = vessel.ToString();
+                if (!BdaMarker.IsMatch(text)) return null;
+
+                var guns = BdaGun.Matches(text).Count;
+                var launchers = BdaLauncher.Matches(text).Count;
+                var fireControl = BdaFireControl.Matches(text).Count;
+
+                var parts = new List<string>();
+                if (guns > 0) parts.Add($"机炮×{guns}");
+                if (launchers > 0) parts.Add($"导弹发射器×{launchers}");
+                if (fireControl > 0) parts.Add($"火控×{fireControl}");
+
+                info.CombatCraft = true;
+                info.Weapons = parts.Count == 0 ? "BDA 战斗部件" : string.Join("，", parts);
+                info.Hitpoints = SumMatches(BdaHitpoints, text);
+                info.ArmorRemaining = SumMatches(BdaArmor, text);
+
+                return new CombatState
+                {
+                    PartCount = info.PartCount,
+                    Hitpoints = info.Hitpoints,
+                    Armor = info.ArmorRemaining
+                };
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static double SumMatches(Regex regex, string text)
+        {
+            var total = 0.0;
+            foreach (Match match in regex.Matches(text))
+            {
+                if (double.TryParse(match.Groups[1].Value, NumberStyles.Float,
+                        CultureInfo.InvariantCulture, out var value))
+                    total += value;
+            }
+            return total;
+        }
+
+        private void DetectCombatEvents(ServerSnapshot snapshot, DateTime now, PluginConfig cfg)
+        {
+            foreach (var info in snapshot.Vessels)
+            {
+                if (!Guid.TryParse(info.Id, out var id)) continue;
+                _vesselNames[id] = info.Name;
+
+                if (!info.CombatCraft) continue;
+
+                if (_combatStates.TryGetValue(id, out var previous))
+                {
+                    var partLoss = previous.PartCount - info.PartCount;
+                    var hpLoss = previous.Hitpoints - info.Hitpoints;
+
+                    if (partLoss >= 1 || hpLoss >= 5)
+                    {
+                        var detail = partLoss >= 1
+                            ? $"部件数 -{partLoss}"
+                            : $"HP -{Math.Round(hpLoss)}";
+                        AddCombatEvent("damage", info.Owner, info.Name, detail, 0);
+                    }
+                }
+
+                _combatStates[id] = new CombatState
+                {
+                    PartCount = info.PartCount,
+                    Hitpoints = info.Hitpoints,
+                    Armor = info.ArmorRemaining
+                };
+            }
+
+            var combatCraft = snapshot.Vessels.Where(v => v.CombatCraft && v.Active).ToList();
+            for (var i = 0; i < combatCraft.Count; i++)
+            {
+                for (var j = i + 1; j < combatCraft.Count; j++)
+                {
+                    var a = combatCraft[i];
+                    var b = combatCraft[j];
+                    var distance = DistanceMeters(a, b);
+                    if (distance > cfg.Commentator.DogfightDistanceM) continue;
+
+                    var key = string.CompareOrdinal(a.Id, b.Id) < 0
+                        ? a.Id + "|" + b.Id
+                        : b.Id + "|" + a.Id;
+
+                    if (_lastDogfightAt.TryGetValue(key, out var last) &&
+                        (now - last).TotalSeconds < 60)
+                        continue;
+
+                    _lastDogfightAt[key] = now;
+                    AddCombatEvent("dogfight", a.Owner ?? b.Owner, a.Name + " vs " + b.Name,
+                        $"{Math.Round(distance / 1000.0, 1)} km", distance);
+                }
+            }
+
+            lock (_stateLock)
+            {
+                snapshot.CombatEvents = _combatEvents.ToList();
+            }
+        }
+
+        private static double DistanceMeters(VesselSnapshot a, VesselSnapshot b)
+        {
+            if (!string.Equals(a.Body, b.Body, StringComparison.OrdinalIgnoreCase))
+                return double.MaxValue;
+            if (double.IsNaN(a.Latitude) || double.IsNaN(b.Latitude)) return double.MaxValue;
+
+            const double deg = Math.PI / 180.0;
+            var lat1 = a.Latitude * deg;
+            var lat2 = b.Latitude * deg;
+            var dLat = (b.Latitude - a.Latitude) * deg;
+            var dLon = (b.Longitude - a.Longitude) * deg;
+
+            var h = Math.Sin(dLat / 2) * Math.Sin(dLat / 2) +
+                    Math.Cos(lat1) * Math.Cos(lat2) *
+                    Math.Sin(dLon / 2) * Math.Sin(dLon / 2);
+            var central = 2 * Math.Asin(Math.Min(1, Math.Sqrt(h)));
+
+            var radius = BodyRadii.TryGetValue(a.Body ?? "", out var r) ? r : 600000.0;
+            var surface = central * radius;
+            var altitude = b.AltitudeM - a.AltitudeM;
+            return Math.Sqrt(surface * surface + altitude * altitude);
+        }
+
+        private static readonly Regex BdaMarker = new Regex(
+            @"MissileFire|ModuleWeapon|MissileLauncher|BDAdjustableRail|HitpointTracker|BDArmory|baha",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex BdaGun = new Regex(
+            @"\bModuleWeapon\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex BdaLauncher = new Regex(
+            @"\bMissileLauncher\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex BdaFireControl = new Regex(
+            @"\bMissileFire\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex BdaHitpoints = new Regex(
+            @"\bHitpoints\s*=\s*([\d.]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex BdaArmor = new Regex(
+            @"\bArmorRemaining\s*=\s*([\d.]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Dictionary<string, double> BodyRadii =
+            new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Kerbin"] = 600000,
+                ["Mun"] = 200000,
+                ["Minmus"] = 60000,
+                ["Duna"] = 320000,
+                ["Ike"] = 130000,
+                ["Eve"] = 700000,
+                ["Gilly"] = 13000,
+                ["Moho"] = 250000,
+                ["Dres"] = 138000,
+                ["Jool"] = 6000000,
+                ["Laythe"] = 500000,
+                ["Vall"] = 300000,
+                ["Tylo"] = 600000,
+                ["Bop"] = 65000,
+                ["Pol"] = 44000,
+                ["Eeloo"] = 210000
+            };
+
+        private sealed class CombatState
+        {
+            public int PartCount { get; set; }
+            public double Hitpoints { get; set; }
+            public double Armor { get; set; }
+        }
+
+        private void HandleManualCommand(string args, ClientStructure client, string source)
+        {
+            try
+            {
+                var cfg = _config;
+                var trigger = cfg.ManualTrigger;
+
+                if (!cfg.Enabled || trigger == null || !trigger.Enabled)
+                {
+                    Reply(client, "主动触发已在配置中禁用");
+                    return;
+                }
+
+                if (client != null && !IsPlayerAllowed(trigger, client.PlayerName))
+                {
+                    Reply(client, "你没有权限使用该命令");
+                    return;
+                }
+
+                args = (args ?? "").Trim();
+
+                if (args.Equals("status", StringComparison.OrdinalIgnoreCase))
+                {
+                    Reply(client, BuildStatusText());
+                    return;
+                }
+
+                if (args.Equals("help", StringComparison.OrdinalIgnoreCase))
+                {
+                    Reply(client, "用法: !ai [force] [文本] | !ai status；文本用于指定语言/内容，例如 !ai 你好 / !ai hello");
+                    return;
+                }
+
+                var force = args.Equals("force", StringComparison.OrdinalIgnoreCase) ||
+                            args.StartsWith("force ", StringComparison.OrdinalIgnoreCase);
+
+                string userInput = null;
+                if (force)
+                {
+                    userInput = args.Length > 5 ? args.Substring(5).Trim() : null;
+                }
+                else if (!args.Equals("now", StringComparison.OrdinalIgnoreCase))
+                {
+                    userInput = args;
+                }
+
+                if (string.IsNullOrWhiteSpace(userInput)) userInput = null;
+                var now = DateTime.UtcNow;
+
+                lock (_stateLock)
+                {
+                    if (!force && _lastManualTriggerUtc.HasValue)
+                    {
+                        var remain = trigger.CooldownSeconds -
+                                     (now - _lastManualTriggerUtc.Value).TotalSeconds;
+                        if (remain > 0)
+                        {
+                            Reply(client, $"冷却中，还需 {Math.Ceiling(remain)} 秒；用 force 可立即强制发言");
+                            return;
+                        }
+                    }
+
+                    _lastManualTriggerUtc = now;
+                }
+
+                var cts = _cts;
+                if (cts == null)
+                {
+                    Reply(client, "插件未运行");
+                    return;
+                }
+
+                LunaLog.Debug($"{Tag} 主动触发（来源={source}, force={force}, userInput={userInput ?? "<none>"}）");
+
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await RunCycleAsync(cts.Token, true, force, client, userInput).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // 服务端正在停止
+                    }
+                    catch (Exception e)
+                    {
+                        LunaLog.Error($"{Tag} 主动触发失败: {e}");
+                        Reply(client, "主动触发失败: " + e.Message);
+                    }
+                });
+            }
+            catch (Exception e)
+            {
+                LunaLog.Error($"{Tag} 处理主动触发命令失败: {e}");
+                Reply(client, "命令执行失败: " + e.Message);
+            }
+        }
+
+        private bool IsPlayerAllowed(ManualTriggerSettings trigger, string playerName)
+        {
+            if (trigger.AllowedPlayers == null || trigger.AllowedPlayers.Count == 0) return true;
+            return trigger.AllowedPlayers.Any(name =>
+                string.Equals(name, playerName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static string Clip(string value, int max)
+        {
+            if (string.IsNullOrEmpty(value)) return value;
+            value = value.Trim();
+            return value.Length <= max ? value : value.Substring(0, max);
+        }
+
+        private string BuildStatusText()
+        {
+            var cfg = _config;
+            int apiCalls;
+            int messages;
+            string last;
+
+            lock (_stateLock)
+            {
+                var now = DateTime.UtcNow;
+                Prune(_apiCalls, now);
+                Prune(_sentMessages, now);
+                apiCalls = _apiCalls.Count;
+                messages = _sentMessages.Count;
+                last = _lastMessageUtc.HasValue
+                    ? ((int)(now - _lastMessageUtc.Value).TotalSeconds) + " 秒前"
+                    : "还没有发过";
+            }
+
+            return $"enabled={cfg.Enabled}, 玩家={ServerContext.PlayerCount}, " +
+                   $"BDA={_bdaOperators.Values.Count(s => (DateTime.UtcNow - s.LastSeenUtc).TotalSeconds < 20)}, " +
+                   $"API={apiCalls}/{cfg.MaxApiCallsPerHour}, 消息={messages}/{cfg.MaxMessagesPerHour}, 上一条={last}";
+        }
+
+        private void Reply(ClientStructure client, string text)
+        {
+            try
+            {
+                // 控制台触发只回控制台；游戏内触发用 /say 同样的全服广播，不私聊。
+                if (client == null || !_config.ManualTrigger.ReplyInChat)
+                {
+                    LunaLog.Normal($"{Tag} {text}");
+                    return;
+                }
+
+                if (!ServerContext.ServerRunning) return;
+
+                BroadcastChatText($"{Tag} {text}");
+            }
+            catch (Exception e)
+            {
+                LunaLog.Debug($"{Tag} 广播命令反馈失败: {e.Message}");
+            }
+        }
+
+        private void ReloadConfigIfNeeded()
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(_configPath) || !File.Exists(_configPath)) return;
+
+                var write = File.GetLastWriteTimeUtc(_configPath);
+                if (write == _configWriteUtc) return;
+
+                _configWriteUtc = write;
+                _config = PluginConfig.Load(_configPath);
+                UpdateConsoleCommandRegistration();
+                LunaLog.Info($"{Tag} 配置已热重载（enabled={_config.Enabled}）");
+            }
+            catch (Exception e)
+            {
+                LunaLog.Error($"{Tag} 配置热重载失败，继续使用旧配置: {e.Message}");
+            }
+        }
+
+        private void CleanupActivity(DateTime now, int windowSeconds)
+        {
+            var cutoff = now.AddSeconds(-Math.Max(windowSeconds * 2, 3600));
+            foreach (var pair in _vesselActivity)
+            {
+                if (pair.Value >= cutoff) continue;
+                _vesselActivity.TryRemove(pair.Key, out _);
+                _vesselOwner.TryRemove(pair.Key, out _);
+            }
+        }
+
+        private static void Prune(Queue<DateTime> queue, DateTime now)
+        {
+            while (queue.Count > 0 && (now - queue.Peek()).TotalHours >= 1)
+                queue.Dequeue();
+        }
+
+        private static bool IsExcluded(PluginConfig cfg, string type)
+        {
+            if (cfg.Filter.ExcludedVesselTypes == null) return false;
+            return cfg.Filter.ExcludedVesselTypes.Any(t =>
+                string.Equals(t, type, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static bool SameMessage(string a, string b)
+        {
+            static string Normalize(string s) =>
+                string.Join(" ", (s ?? "").Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
+
+            return string.Equals(Normalize(a), Normalize(b), StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string Field(Vessel vessel, string key)
+        {
+            try
+            {
+                return vessel.Fields.GetSingle(key)?.Value;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static string Orbit(Vessel vessel, string key)
+        {
+            try
+            {
+                return vessel.Orbit.GetSingle(key)?.Value;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static string SafeBody(Vessel vessel)
+        {
+            try
+            {
+                return vessel.GetOrbitingBodyName();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static int SafePartCount(Vessel vessel)
+        {
+            try
+            {
+                return vessel.Parts.GetAllValues().Count();
+            }
+            catch
+            {
+                return 0;
+            }
+        }
+
+        private static double Number(string value)
+        {
+            return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) &&
+                   !double.IsNaN(number) && !double.IsInfinity(number)
+                ? number
+                : 0;
+        }
+
+        private static double Round(double value, int digits) => Math.Round(value, digits, MidpointRounding.AwayFromZero);
+
+        private static bool IsLocalUrl(string url)
+        {
+            try
+            {
+                var host = new Uri(url).Host;
+                return string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+                       host == "127.0.0.1" || host == "::1" || host == "[::1]";
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private sealed class VesselCandidate
+        {
+            public VesselCandidate(VesselSnapshot info, bool active, bool hasOwner)
+            {
+                Info = info;
+                Active = active;
+                HasOwner = hasOwner;
+            }
+
+            public VesselSnapshot Info { get; }
+            public bool Active { get; }
+            public bool HasOwner { get; }
+        }
+    }
+}

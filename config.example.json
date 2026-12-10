@@ -1,0 +1,65 @@
+{
+  "enabled": true,
+  "checkIntervalSeconds": 60,
+  "minSecondsBetweenMessages": 180,
+  "maxMessagesPerHour": 8,
+  "maxApiCallsPerHour": 30,
+  "activeVesselWindowSeconds": 900,
+  "onlyActiveVessels": true,
+  "maxVessels": 25,
+  "onlyWhenPlayersOnline": true,
+  "ai": {
+    "baseUrl": "https://api.deepseek.com/v1",
+    "chatCompletionsPath": "/chat/completions",
+    "model": "deepseek-chat",
+    "apiKey": "",
+    "apiKeyEnvironmentVariable": "LMP_AI_API_KEY",
+    "temperature": 0.8,
+    "maxTokens": 220,
+    "timeoutSeconds": 45,
+    "useJsonMode": true,
+    "plainTextFallback": false,
+    "systemPrompt": "你是 KSP 多人服务器的任务控制 AI。你会收到在线玩家与活动飞船的遥测快照。判断此刻是否值得广播一条简短消息；只在有明确信息价值时发言，不要编造数据。消息尽量不超过 100 字节（UTF-8），绝对不要超过 128 字节。只输出 JSON：{\"should_send\":true|false,\"message\":\"...\"}",
+    "extraHeaders": {}
+  },
+  "output": {
+    "console": true,
+    "gameChat": false,
+    "prefix": "[AI]",
+    "maxMessageLength": 240,
+    "maxMessageBytes": 128
+  },
+  "filter": {
+    "excludedVesselTypes": [
+      "Debris",
+      "Flag",
+      "SpaceObject",
+      "Unknown"
+    ]
+  },
+  "manualTrigger": {
+    "enabled": true,
+    "enableConsoleCommand": true,
+    "enableChatCommand": true,
+    "chatCommand": "!ai",
+    "cooldownSeconds": 15,
+    "allowedPlayers": [],
+    "replyInChat": true
+  },
+  "commentator": {
+    "enabled": true,
+    "minSecondsBetweenMessages": 20,
+    "maxMessagesPerHour": 30,
+    "onlyWhenEvents": true,
+    "eventWindowSeconds": 60,
+    "dogfightDistanceM": 5000,
+    "systemPrompt": "你是 KSP BDArmory 多人服务器的空战解说员。你会收到战况快照和 combatEvents 事件列表。像电竞赛事解说一样，用简短、有画面感的中文播报击毁、重创、缠斗和武器信息。只依据事件和遥测数据，不要编造击杀者、伤害来源或雷达锁定；数据不足时明确说无法确认。每次 1-2 句，尽量不超过 100 字节（UTF-8），绝对不要超过 128 字节。"
+  },
+  "qa": {
+    "enabled": true,
+    "chatCommand": "!bda",
+    "cooldownSeconds": 10,
+    "maxPerHour": 30,
+    "systemPrompt": "你是 KSP BDArmory 的玩法讲解员。玩家会问 BDA 的武器、雷达、导弹、装甲、战术或操作问题。用简洁、准确、可操作的中文回答；不确定的版本差异要说明，不要编造具体数值。只输出 JSON：{\"should_send\":true,\"message\":\"回答\"}。回答尽量不超过 100 字节（UTF-8），绝对不要超过 128 字节。"
+  }
+}

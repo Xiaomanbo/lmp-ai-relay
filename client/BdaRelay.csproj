@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <LangVersion>5</LangVersion>
+    <AssemblyName>BdaRelay</AssemblyName>
+    <RootNamespace>BdaRelay</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+
+    <!-- 不假设 Steam。传入 -p:KspDir=相对或绝对路径，或设置 KSP_DIR。 -->
+    <KspDir Condition="'$(KspDir)' == ''">$(KSP_DIR)</KspDir>
+    <ManagedDir>$(KspDir)\KSP_x64_Data\Managed</ManagedDir>
+  </PropertyGroup>
+
+  <Target Name="CheckKspDir" BeforeTargets="Build" Condition="'$(KspDir)' == ''">
+    <Error Text="请传入 -p:KspDir=...（可相对路径），或设置环境变量 KSP_DIR。" />
+  </Target>
+
+  <ItemGroup>
+    <Compile Include="*.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="Assembly-CSharp">
+      <HintPath>$(ManagedDir)\Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine">
+      <HintPath>$(ManagedDir)\UnityEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(ManagedDir)\UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+</Project>
