@@ -147,27 +147,42 @@ namespace BdaRelay
                 }
             }
 
-            if (counts.Count == 0 && vessel != null && vessel.parts != null)
-            {
-                foreach (var part in vessel.parts)
-                {
-                    if (part == null || part.Modules == null) continue;
-                    foreach (PartModule module in part.Modules)
-                    {
-                        if (module == null) continue;
-                        var moduleName = module.GetType().Name;
-                        if (moduleName != "ModuleWeapon" && moduleName != "MissileLauncher") continue;
-                        if (counts.ContainsKey(moduleName)) counts[moduleName]++;
-                        else counts[moduleName] = 1;
-                    }
-                }
-            }
+            if (counts.Count == 0 && vessel != null)
+                return GetWeaponsFromParts(vessel.parts);
 
             var parts = new List<string>();
             foreach (var pair in counts)
                 parts.Add(pair.Key + "x" + pair.Value);
 
             return string.Join(", ", parts.ToArray());
+        }
+
+        public static string GetWeaponsFromParts(IEnumerable<Part> parts)
+        {
+            var counts = new Dictionary<string, int>();
+            if (parts == null) return "";
+
+            foreach (var part in parts)
+            {
+                if (part == null || part.Modules == null) continue;
+                foreach (PartModule module in part.Modules)
+                {
+                    if (module == null) continue;
+                    var moduleName = module.GetType().Name;
+                    if (moduleName != "ModuleWeapon" && moduleName != "MissileLauncher" &&
+                        moduleName != "MissileFire")
+                        continue;
+
+                    if (counts.ContainsKey(moduleName)) counts[moduleName]++;
+                    else counts[moduleName] = 1;
+                }
+            }
+
+            var result = new List<string>();
+            foreach (var pair in counts)
+                result.Add(pair.Key + "x" + pair.Value);
+
+            return string.Join(", ", result.ToArray());
         }
 
         public static string GetSelectedWeaponName(object missileFire)

@@ -232,6 +232,20 @@ namespace LmpAiRelay
             "Do not force Chinese when the user input is written in another language. " +
             "Keep player and vessel names unchanged.";
 
+        private static string BuildTauntRule(PluginConfig cfg)
+        {
+            if (cfg.Taunt == null || !cfg.Taunt.Enabled || cfg.Taunt.Level <= 0) return "";
+
+            var sharper = cfg.Taunt.Level >= 2
+                ? "Level 2: sharper trash talk about the craft, loadout, or piloting mistake is allowed. "
+                : "Level 1: light, playful teasing only. ";
+
+            return "\n\nTAUNT RULE: In commentary you may mock the in-game vessel, loadout, crash, or combat mistake. " +
+                   sharper +
+                   "Never attack a real person's appearance, race, family, privacy, or identity; no slurs, threats, or harassment. " +
+                   "Keep it to one short line and make it clearly about the game.";
+        }
+
         public static string BuildSystemPrompt(PluginConfig cfg)
         {
             var prompt = cfg.Commentator != null && cfg.Commentator.Enabled &&
@@ -242,7 +256,7 @@ namespace LmpAiRelay
                       "只返回 JSON：{\"should_send\":true|false,\"message\":\"...\"}"
                     : cfg.Ai.SystemPrompt;
 
-            return prompt + LanguageRule;
+            return prompt + LanguageRule + BuildTauntRule(cfg);
         }
 
         public static string BuildQaSystemPrompt(PluginConfig cfg)

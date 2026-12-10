@@ -61,6 +61,9 @@ namespace LmpAiRelay
             new ConcurrentDictionary<Guid, DateTime>();
         private DateTime _lastBdaLogUtc = DateTime.MinValue;
 
+        private readonly ConcurrentDictionary<string, EditorState> _editorStates =
+            new ConcurrentDictionary<string, EditorState>();
+
         private PluginConfig _config = new PluginConfig();
         private string _configPath;
         private DateTime _configWriteUtc;
@@ -112,11 +115,13 @@ namespace LmpAiRelay
                 {
                     LmpModInterface.UnregisterModHandler("BDACombat");
                     LmpModInterface.RegisterModHandler("BDACombat", OnBdaMessage);
-                    LunaLog.Info($"{Tag} 已注册 BDACombat 客户端消息通道");
+                    LmpModInterface.UnregisterModHandler("EditorVAB");
+                    LmpModInterface.RegisterModHandler("EditorVAB", OnEditorMessage);
+                    LunaLog.Info($"{Tag} 已注册 BDACombat / EditorVAB 客户端消息通道");
                 }
                 catch (Exception e)
                 {
-                    LunaLog.Warning($"{Tag} 注册 BDACombat 通道失败: {e.Message}");
+                    LunaLog.Warning($"{Tag} 注册客户端消息通道失败: {e.Message}");
                 }
 
                 LunaLog.Info($"{Tag} 已启动：每 {_config.CheckIntervalSeconds}s 检查一次，模型 {_config.Ai.Model}，接口 {_config.ResolveChatCompletionsUrl()}");
@@ -132,6 +137,7 @@ namespace LmpAiRelay
             try
             {
                 LmpModInterface.UnregisterModHandler("BDACombat");
+                LmpModInterface.UnregisterModHandler("EditorVAB");
                 UnregisterConsoleCommand();
                 _cts?.Cancel();
                 _loop?.Wait(TimeSpan.FromSeconds(3));
@@ -500,6 +506,23 @@ namespace LmpAiRelay
 
             if (cfg.Commentator.Enabled)
                 DetectCombatEvents(snapshot, now, cfg);
+
+            snapshot.Editors = _editorStates.Values
+                .Where(e => (now - e.LastSeenUtc).TotalSeconds < 15)
+                .OrderBy(e => e.Player, StringComparer.OrdinalIgnoreCase)
+                .Select(e => new EditorSnapshot
+                {
+                    Player = e.Player,
+                    Facility = e.Facility,
+                    CraftName = e.CraftName,
+                    PartCount = e.PartCount,
+                    Mass = Math.Round(e.Mass, 2),
+                    Cost = Math.Round(e.Cost, 1),
+                    Crew = e.Crew,
+                    Weapons = e.Weapons,
+                    TopParts = e.TopParts
+                })
+                .ToList();
 
             lock (_stateLock)
             {
@@ -1095,6 +1118,66 @@ namespace LmpAiRelay
             public Guid AttackerId { get; set; }
             public string AttackerController { get; set; }
             public DateTime SeenUtc { get; set; }
+        }
+
+        private sealed class EditorState
+        {
+            public string Player { get; set; }
+            public string Facility { get; set; }
+            public string CraftName { get; set; }
+            public int PartCount { get; set; }
+            public float Mass { get; set; }
+            public float Cost { get; set; }
+            public int Crew { get; set; }
+            public string Weapons { get; set; }
+            public string TopParts { get; set; }
+            public DateTime LastSeenUtc { get; set; }
+        }
+
+        private void OnEditorMessage(ClientStructure client, byte[] data, int numBytes)
+        {
+            try
+            {
+                if (data == null || numBytes < 2) return;
+
+                var length = Math.Min(numBytes, data.Length);
+                using (var stream = new MemoryStream(data, 0, length))
+                using (var reader = new BinaryReader(stream, Encoding.UTF8))
+                {
+                    if (reader.ReadByte() != 1) return;
+                    if (reader.ReadByte() != 1) return;
+
+                    var facility = ReadBdaString(reader);
+                    var craftName = ReadBdaString(reader);
+                    var partCount = reader.ReadInt32();
+                    var mass = reader.ReadSingle();
+                    var cost = reader.ReadSingle();
+                    var crew = reader.ReadInt32();
+                    var weapons = ReadBdaString(reader);
+                    var topParts = ReadBdaString(reader);
+
+                    var player = client != null ? client.PlayerName : "unknown";
+                    if (string.IsNullOrWhiteSpace(player)) player = "unknown";
+
+                    _editorStates[player] = new EditorState
+                    {
+                        Player = player,
+                        Facility = facility,
+                        CraftName = craftName,
+                        PartCount = partCount,
+                        Mass = mass,
+                        Cost = cost,
+                        Crew = crew,
+                        Weapons = weapons,
+                        TopParts = topParts,
+                        LastSeenUtc = DateTime.UtcNow
+                    };
+                }
+            }
+            catch (Exception e)
+            {
+                LunaLog.Debug($"{Tag} 解析 EditorVAB 消息失败: {e.Message}");
+            }
         }
 
         private void HandleVesselRemoved(VesselRemoveMsgData remove)

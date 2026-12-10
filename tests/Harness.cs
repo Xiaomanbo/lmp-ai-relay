@@ -207,6 +207,14 @@ internal static class Harness
             Check("BDA destroyed event received",
                 afterKill.CombatEvents.Any(e => e.Type == "destroyed" && e.Target == "Test Craft"));
 
+            var editorBytes = BuildEditorMessage("SPH", "Test Plane", 42, 12.5f, 12345f, 2, "机炮x2", "wingx4");
+            var onEditor = pluginType.GetMethod("OnEditorMessage", BindingFlags.NonPublic | BindingFlags.Instance);
+            onEditor.Invoke(instance, new object[] { null, editorBytes, editorBytes.Length });
+
+            var afterEditor = (ServerSnapshot)build.Invoke(instance, new object[] { config, DateTime.UtcNow, null });
+            Check("editor craft received", afterEditor.Editors.Any(e => e.CraftName == "Test Plane"));
+            Check("editor facility received", afterEditor.Editors.Any(e => e.Facility == "SPH"));
+
             store.GetType()
                 .GetMethods()
                 .First(m => m.Name == "TryRemove" && m.GetParameters().Length == 2)
@@ -288,6 +296,34 @@ internal static class Harness
         }
     }
 
+    private static byte[] BuildEditorMessage(
+        string facility,
+        string craftName,
+        int partCount,
+        float mass,
+        float cost,
+        int crew,
+        string weapons,
+        string topParts)
+    {
+        using (var stream = new MemoryStream())
+        using (var writer = new BinaryWriter(stream))
+        {
+            writer.Write((byte)1);
+            writer.Write((byte)1);
+            writer.Write(facility);
+            writer.Write(craftName);
+            writer.Write(partCount);
+            writer.Write(mass);
+            writer.Write(cost);
+            writer.Write(crew);
+            writer.Write(weapons);
+            writer.Write(topParts);
+            writer.Flush();
+            return stream.ToArray();
+        }
+    }
+
     private static void TestAiClient(MockAiServer mock)
     {
         try
@@ -336,6 +372,7 @@ internal static class Harness
             var qaPrompt = PromptBuilder.BuildQaUserPrompt(englishSnapshot);
             Check("QA persona is BDArmory", qaSystem.Contains("BDArmory"));
             Check("QA prompt answers the question", qaPrompt.Contains("Answer snapshot.userInput"));
+            Check("taunt rule present", PromptBuilder.BuildSystemPrompt(cfg).Contains("TAUNT RULE"));
 
             var longText = string.Concat(Enumerable.Repeat("中文Emoji🚀", 30));
             var chunks = MessageSplitter.SplitByUtf8Bytes(longText, 128);

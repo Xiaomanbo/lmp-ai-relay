@@ -129,6 +129,8 @@ lmp-ai-plugin/
 | `qa.chatCommand` | `!bda` | 问答命令前缀 |
 | `qa.cooldownSeconds` | `10` | 问答冷却 |
 | `qa.maxPerHour` | `30` | 每小时最多问答次数 |
+| `taunt.enabled` | `true` | 解说时允许轻度嘲讽 |
+| `taunt.level` | `1` | `0` 关闭，`1` 轻度调侃，`2` 更辛辣（仍禁止人身攻击/歧视/隐私） |
 
 ### “终端”是哪里？
 
@@ -332,6 +334,51 @@ byte type
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\client\build-client.ps1 -KspDir "..\..\Kerbal Space Program"
 ```
+
+### 嘲讽人格
+
+战况解说可以带轻度嘲讽，由 `taunt` 控制：
+
+```json
+"taunt": {
+  "enabled": true,
+  "level": 1
+}
+```
+
+- `level: 0`：关闭；
+- `level: 1`：轻度调侃飞船、操作、坠毁；
+- `level: 2`：更辛辣，但仍禁止针对现实玩家的人身攻击、外貌、种族、家庭、隐私、歧视。
+
+嘲讽只作用于战况解说，不会在 `!bda` 正常问答里攻击提问者。
+
+### VAB/SPH 编辑器数据
+
+客户端 `BdaRelayEditorAddon` 在 VAB/SPH 每 2 秒发送：
+
+```json
+{
+  "player": "Jeb",
+  "facility": "SPH",
+  "craftName": "Test Plane",
+  "partCount": 42,
+  "mass": 12.5,
+  "cost": 12345,
+  "crew": 2,
+  "weapons": "ModuleWeaponx2",
+  "topParts": "wingx4, ..."
+}
+```
+
+服务端把它放进快照的 `editors` 字段。玩家可以问：
+
+```
+!bda 我这架飞机怎么样？
+!bda 这架 SPH 飞机的推重比够吗？
+```
+
+AI 会结合当前编辑器里的部件数、质量、造价、武器和主要部件回答。
+编辑器数据 15 秒没有更新会自动过期，不会误当成飞行中的飞船。
 
 ---
 

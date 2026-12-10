@@ -20,6 +20,22 @@ namespace LmpAiRelay
         public List<VesselSnapshot> Vessels { get; set; } = new List<VesselSnapshot>();
         public List<string> RecentMessages { get; set; } = new List<string>();
         public List<CombatEventSnapshot> CombatEvents { get; set; } = new List<CombatEventSnapshot>();
+
+        /// <summary>玩家当前在 VAB/SPH 里编辑的飞船。</summary>
+        public List<EditorSnapshot> Editors { get; set; } = new List<EditorSnapshot>();
+    }
+
+    public sealed class EditorSnapshot
+    {
+        public string Player { get; set; } = "";
+        public string Facility { get; set; } = "";
+        public string CraftName { get; set; } = "";
+        public int PartCount { get; set; }
+        public double Mass { get; set; }
+        public double Cost { get; set; }
+        public int Crew { get; set; }
+        public string Weapons { get; set; }
+        public string TopParts { get; set; }
     }
 
     public sealed class CombatEventSnapshot

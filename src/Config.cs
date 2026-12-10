@@ -36,6 +36,7 @@ namespace LmpAiRelay
         public ManualTriggerSettings ManualTrigger { get; set; } = new ManualTriggerSettings();
         public CommentatorSettings Commentator { get; set; } = new CommentatorSettings();
         public QaSettings Qa { get; set; } = new QaSettings();
+        public TauntSettings Taunt { get; set; } = new TauntSettings();
 
         public static PluginConfig Load(string path)
         {
@@ -75,6 +76,7 @@ namespace LmpAiRelay
             ManualTrigger = ManualTrigger ?? new ManualTriggerSettings();
             Commentator = Commentator ?? new CommentatorSettings();
             Qa = Qa ?? new QaSettings();
+            Taunt = Taunt ?? new TauntSettings();
             Filter.ExcludedVesselTypes = Filter.ExcludedVesselTypes ?? new List<string>();
             ManualTrigger.AllowedPlayers = ManualTrigger.AllowedPlayers ?? new List<string>();
             Ai.ExtraHeaders = Ai.ExtraHeaders ?? new Dictionary<string, string>();
@@ -94,6 +96,7 @@ namespace LmpAiRelay
             Commentator.DogfightDistanceM = Clamp(Commentator.DogfightDistanceM, 100, 100000);
             Qa.CooldownSeconds = Clamp(Qa.CooldownSeconds, 0, 3600);
             Qa.MaxPerHour = Clamp(Qa.MaxPerHour, 1, 1000);
+            Taunt.Level = Clamp(Taunt.Level, 0, 2);
 
             Ai.Temperature = Math.Max(0.0, Math.Min(2.0, Ai.Temperature));
             Ai.MaxTokens = Clamp(Ai.MaxTokens, 32, 4000);
@@ -269,5 +272,14 @@ namespace LmpAiRelay
             "用简洁、准确、可操作的中文回答；不确定的版本差异要说明，不要编造具体数值。" +
             "只输出 JSON：{\"should_send\":true,\"message\":\"回答\"}。" +
             "回答尽量不超过 100 字节（UTF-8），绝对不要超过 128 字节。";
+    }
+
+    public sealed class TauntSettings
+    {
+        /// <summary>是否允许 AI 在战况解说里轻度嘲讽。</summary>
+        public bool Enabled { get; set; } = true;
+
+        /// <summary>0=关闭，1=轻度调侃，2=更辛辣（仍禁止人身攻击/歧视/隐私）。</summary>
+        public int Level { get; set; } = 1;
     }
 }
