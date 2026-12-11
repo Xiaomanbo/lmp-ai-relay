@@ -450,6 +450,18 @@ AI 会以“建造讲解师”的身份，结合当前编辑器里的部件数�
 !ai 那机翼面积够吗？     # 会记得上一句在说这架飞机
 ```
 
+### 控制台中文输入
+
+服务端控制台需要 UTF-8：
+
+- `StartLunaServer.bat` 已加 `chcp 65001 >nul`；
+- AiRelay 启动时也会尝试设置 `Console.InputEncoding/OutputEncoding = UTF-8`。
+
+如果仍然输入空字符，通常是 Windows 控制台字体/输入法问题，可以：
+
+- 用 Windows Terminal 启动服务端；
+- 或改用游戏内聊天 `!bda 问题` / `!ai 问题`。
+
 ### 严格模组校验
 
 客户端 BdaRelay 0.4+ 启动时会扫描 `GameData`：

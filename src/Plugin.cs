@@ -90,6 +90,8 @@ namespace LmpAiRelay
 
         public void OnServerStart()
         {
+            TryEnableUtf8Console();
+
             try
             {
                 _configPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Plugins", "AiRelay", "config.json");
@@ -143,6 +145,22 @@ namespace LmpAiRelay
             catch (Exception e)
             {
                 LunaLog.Error($"{Tag} 启动失败: {e}");
+            }
+        }
+
+        private static void TryEnableUtf8Console()
+        {
+            try
+            {
+                var utf8 = new UTF8Encoding(false);
+                Console.InputEncoding = utf8;
+                Console.OutputEncoding = utf8;
+                LunaLog.Info($"{Tag} 控制台编码已切换为 UTF-8");
+            }
+            catch (Exception e)
+            {
+                // 面板/管道 stdin 可能不允许改编码，保持原样
+                LunaLog.Debug($"{Tag} 设置控制台 UTF-8 失败: {e.Message}");
             }
         }
 
