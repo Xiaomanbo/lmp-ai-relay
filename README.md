@@ -462,6 +462,36 @@ AI 会以“建造讲解师”的身份，结合当前编辑器里的部件数�
 - 用 Windows Terminal 启动服务端；
 - 或改用游戏内聊天 `!bda 问题` / `!ai 问题`。
 
+### 启动参数
+
+不想在控制台输入时，可以直接给 `Server.exe` 加参数（`StartLunaServer.bat` 会把 `%*` 透传）：
+
+```bat
+Server.exe --ai-bdatest
+Server.exe --ai-buildtest vab good
+Server.exe --ai-buildtest=sph medium
+Server.exe --ai-no-modcheck
+Server.exe --ai-interval=15
+```
+
+也支持 `属性=值` 风格：
+
+```bat
+Server.exe --ai.bdatest=true
+Server.exe --ai.buildtest=vab:good
+Server.exe --ai.modcheck=false
+Server.exe --ai.interval=15
+```
+
+| 参数 | 作用 |
+|---|---|
+| `--ai-bdatest` / `--ai.bdatest=true` | 启动 3 秒后自动注入一次 BDA 击毁测试 |
+| `--ai-buildtest [vab\|sph] [bad\|medium\|good]` / `--ai.buildtest=vab:good` | 启动后注入假建造并触发建造讲解 |
+| `--ai-no-modcheck` / `--ai.modcheck=false` | 本次运行临时关闭严格模组校验（不写配置） |
+| `--ai-interval=秒` / `--ai.interval=秒` | 本次运行临时覆盖检查间隔 |
+
+这些参数只影响当前进程，不会修改 `config.json`。
+
 ### 严格模组校验
 
 客户端 BdaRelay 0.4+ 启动时会扫描 `GameData`：

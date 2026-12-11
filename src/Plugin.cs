@@ -71,6 +71,8 @@ namespace LmpAiRelay
 
         private ModManifest _modManifest;
         private string _modManifestPath;
+        private bool _startupBdaTest;
+        private string _startupBuildTestArgs;
 
         private PluginConfig _config = new PluginConfig();
         private string _configPath;
@@ -102,6 +104,7 @@ namespace LmpAiRelay
                 _config = PluginConfig.LoadOrCreate(_configPath, out created);
                 _configWriteUtc = File.GetLastWriteTimeUtc(_configPath);
 
+                ApplyStartupArguments();
                 LoadModManifest();
 
                 LunaLog.Info($"{Tag} 配置路径: {_configPath}" + (created ? "（已生成默认配置，请填写 API Key）" : ""));
@@ -141,6 +144,8 @@ namespace LmpAiRelay
                 }
 
                 LunaLog.Info($"{Tag} 已启动：每 {_config.CheckIntervalSeconds}s 检查一次，模型 {_config.Ai.Model}，接口 {_config.ResolveChatCompletionsUrl()}");
+
+                ScheduleStartupTests();
             }
             catch (Exception e)
             {
@@ -1393,6 +1398,171 @@ namespace LmpAiRelay
             public string Weapons { get; set; }
             public string TopParts { get; set; }
             public DateTime LastSeenUtc { get; set; }
+        }
+
+        private void ApplyStartupArguments()
+        {
+            try
+            {
+                var args = Environment.GetCommandLineArgs();
+
+                for (var i = 1; i < args.Length; i++)
+                {
+                    var raw = args[i];
+                    if (raw.StartsWith("--", StringComparison.Ordinal))
+                        raw = raw.Substring(2);
+                    else if (raw.StartsWith("-D", StringComparison.OrdinalIgnoreCase))
+                        raw = raw.Substring(2);
+                    else
+                        continue;
+
+                    var equals = raw.IndexOf('=');
+                    if (equals > 0)
+                    {
+                        ApplyStartupProperty(raw.Substring(0, equals), raw.Substring(equals + 1));
+                        continue;
+                    }
+
+                    if (raw.Equals("ai-bdatest", StringComparison.OrdinalIgnoreCase) ||
+                        raw.Equals("ai.bdatest", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _startupBdaTest = true;
+                    }
+                    else if (raw.Equals("ai-no-modcheck", StringComparison.OrdinalIgnoreCase) ||
+                             raw.Equals("ai.no-modcheck", StringComparison.OrdinalIgnoreCase))
+                    {
+                        DisableModCheckForThisRun();
+                    }
+                    else if (raw.Equals("ai-buildtest", StringComparison.OrdinalIgnoreCase) ||
+                             raw.Equals("ai.buildtest", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var parts = new List<string>();
+                        var j = i + 1;
+                        while (j < args.Length && !args[j].StartsWith("--"))
+                        {
+                            parts.Add(args[j]);
+                            j++;
+                        }
+
+                        _startupBuildTestArgs = NormalizeBuildTest(
+                            parts.Count == 0 ? "vab medium" : string.Join(" ", parts.ToArray()));
+                        i = j - 1;
+                    }
+                }
+
+                if (_startupBdaTest || !string.IsNullOrWhiteSpace(_startupBuildTestArgs))
+                    LunaLog.Info($"{Tag} 启动参数：将在启动后自动注入测试数据");
+            }
+            catch (Exception e)
+            {
+                LunaLog.Debug($"{Tag} 解析启动参数失败: {e.Message}");
+            }
+        }
+
+        private void ApplyStartupProperty(string key, string value)
+        {
+            key = (key ?? "").Trim().ToLowerInvariant().Replace('_', '.');
+            value = (value ?? "").Trim();
+
+            switch (key)
+            {
+                case "ai.bdatest":
+                case "ai.bda.test":
+                case "bdatest":
+                    _startupBdaTest = ParseBool(value, true);
+                    break;
+
+                case "ai.buildtest":
+                case "ai.build.test":
+                case "buildtest":
+                    _startupBuildTestArgs = NormalizeBuildTest(value);
+                    break;
+
+                case "ai.modcheck":
+                case "ai.mod.check":
+                case "modcheck":
+                    if (ParseBool(value, true)) _config.ModCheck.Enabled = true;
+                    else DisableModCheckForThisRun();
+                    break;
+
+                case "ai.no.modcheck":
+                case "ai.no-modcheck":
+                    if (ParseBool(value, true)) DisableModCheckForThisRun();
+                    break;
+
+                case "ai.interval":
+                case "ai.check.interval":
+                case "ai.checkinterval":
+                    int interval;
+                    if (int.TryParse(value, out interval))
+                    {
+                        _config.CheckIntervalSeconds = Math.Max(5, Math.Min(3600, interval));
+                        LunaLog.Info($"{Tag} 启动参数：检查间隔 = {_config.CheckIntervalSeconds}s");
+                    }
+                    break;
+
+                default:
+                    LunaLog.Debug($"{Tag} 忽略未知启动参数: {key}={value}");
+                    break;
+            }
+        }
+
+        private static bool ParseBool(string value, bool defaultValue)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return defaultValue;
+            switch (value.Trim().ToLowerInvariant())
+            {
+                case "1":
+                case "true":
+                case "yes":
+                case "on":
+                    return true;
+                case "0":
+                case "false":
+                case "no":
+                case "off":
+                    return false;
+                default:
+                    return defaultValue;
+            }
+        }
+
+        private static string NormalizeBuildTest(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return "vab medium";
+            return value.Replace(':', ' ').Replace(',', ' ').Replace(';', ' ').Trim();
+        }
+
+        private void DisableModCheckForThisRun()
+        {
+            _config.ModCheck.Enabled = false;
+            LunaLog.Warning($"{Tag} 启动参数：本次运行已禁用严格模组校验");
+        }
+
+        private void ScheduleStartupTests()
+        {
+            if (!_startupBdaTest && string.IsNullOrWhiteSpace(_startupBuildTestArgs)) return;
+
+            var cts = _cts;
+            if (cts == null) return;
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(3000, cts.Token).ConfigureAwait(false);
+                    if (_startupBdaTest) OnConsoleBdaTestCommand("");
+                    if (!string.IsNullOrWhiteSpace(_startupBuildTestArgs))
+                        OnConsoleBuildTestCommand(_startupBuildTestArgs);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                catch (Exception e)
+                {
+                    LunaLog.Error($"{Tag} 启动测试失败: {e}");
+                }
+            });
         }
 
         private void LoadModManifest()
