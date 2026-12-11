@@ -134,7 +134,10 @@ lmp-ai-plugin/
 | `build.cooldownSeconds` | `10` | 建造问答冷却 |
 | `build.maxPerHour` | `30` | 每小时最多建造问答次数 |
 | `taunt.enabled` | `true` | 解说时允许轻度嘲讽 |
-| `taunt.level` | `1` | `0` 关闭，`1` 轻度调侃，`2` 更辛辣（仍禁止人身攻击/歧视/隐私） |
+| `taunt.level` | `3` | `0` 关闭，`1` 轻度，`2` 辛辣，`3` 非常尖锐（仍禁止人身攻击/歧视/隐私） |
+| `personality.enabled` | `true` | 是否附加自定义人格 |
+| `personality.name` | `毒舌任务控制` | 人格名称，仅用于提示词标记 |
+| `personality.prompt` | 见示例 | 自由文本人格设定 |
 | `context.enabled` | `true` | 开启 5 分钟短期对话记忆 |
 | `context.ttlSeconds` | `300` | 同一玩家对话保留时间 |
 | `context.maxMessages` | `8` | 最多带多少条历史消息 |
@@ -355,7 +358,29 @@ powershell -ExecutionPolicy Bypass -File .\client\build-client.ps1 -KspDir "..\.
 
 - `level: 0`：关闭；
 - `level: 1`：轻度调侃飞船、操作、坠毁；
-- `level: 2`：更辛辣，但仍禁止针对现实玩家的人身攻击、外貌、种族、家庭、隐私、歧视。
+- `level: 2`：辛辣，直接吐槽设计、载具、操作；
+- `level: 3`：非常尖锐，毒舌级别，但只针对游戏内的飞船/操作，仍禁止针对现实玩家的人身攻击、外貌、种族、家庭、隐私、歧视。
+
+### 自定义人格
+
+不想只用等级，可以直接写一段人物设定：
+
+```json
+"personality": {
+  "enabled": true,
+  "name": "毒舌任务控制",
+  "prompt": "你说话像一位嘴毒但专业的飞行控制员：短句、冷幽默、偶尔阴阳怪气，但从不人身攻击。喜欢用航天工程梗，偶尔叫玩家‘试飞员’。"
+}
+```
+
+这段人格会附加到：
+
+- BDA 战况解说；
+- VAB/SPH 建造讲评；
+- `!bda` 玩法问答。
+
+人格文本在系统提示末尾，优先级高于前面的风格描述；但仍然受语言规则和安全边界约束。
+`personality.enabled=false` 可关闭。
 
 嘲讽只作用于战况解说，不会在 `!bda` 正常问答里攻击提问者。
 

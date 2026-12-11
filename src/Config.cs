@@ -40,6 +40,7 @@ namespace LmpAiRelay
         public TauntSettings Taunt { get; set; } = new TauntSettings();
         public ContextSettings Context { get; set; } = new ContextSettings();
         public ModCheckSettings ModCheck { get; set; } = new ModCheckSettings();
+        public PersonalitySettings Personality { get; set; } = new PersonalitySettings();
 
         public static PluginConfig Load(string path)
         {
@@ -83,6 +84,7 @@ namespace LmpAiRelay
             Taunt = Taunt ?? new TauntSettings();
             Context = Context ?? new ContextSettings();
             ModCheck = ModCheck ?? new ModCheckSettings();
+            Personality = Personality ?? new PersonalitySettings();
             Filter.ExcludedVesselTypes = Filter.ExcludedVesselTypes ?? new List<string>();
             ManualTrigger.AllowedPlayers = ManualTrigger.AllowedPlayers ?? new List<string>();
             Ai.ExtraHeaders = Ai.ExtraHeaders ?? new Dictionary<string, string>();
@@ -104,11 +106,12 @@ namespace LmpAiRelay
             Qa.MaxPerHour = Clamp(Qa.MaxPerHour, 1, 1000);
             Build.CooldownSeconds = Clamp(Build.CooldownSeconds, 0, 3600);
             Build.MaxPerHour = Clamp(Build.MaxPerHour, 1, 1000);
-            Taunt.Level = Clamp(Taunt.Level, 0, 2);
+            Taunt.Level = Clamp(Taunt.Level, 0, 3);
             Context.TtlSeconds = Clamp(Context.TtlSeconds, 30, 3600);
             Context.MaxMessages = Clamp(Context.MaxMessages, 2, 30);
             if (string.IsNullOrWhiteSpace(ModCheck.ManifestPath))
                 ModCheck.ManifestPath = "Plugins/AiRelay/modlist.json";
+            if (string.IsNullOrWhiteSpace(Personality.Name)) Personality.Name = "任务控制";
 
             Ai.Temperature = Math.Max(0.0, Math.Min(2.0, Ai.Temperature));
             Ai.MaxTokens = Clamp(Ai.MaxTokens, 32, 4000);
@@ -292,8 +295,8 @@ namespace LmpAiRelay
         /// <summary>是否允许 AI 在战况解说里轻度嘲讽。</summary>
         public bool Enabled { get; set; } = true;
 
-        /// <summary>0=关闭，1=轻度调侃，2=更辛辣（仍禁止人身攻击/歧视/隐私）。</summary>
-        public int Level { get; set; } = 1;
+        /// <summary>0=关闭，1=轻度调侃，2=辛辣，3=非常尖锐（仍禁止人身攻击/歧视/隐私）。</summary>
+        public int Level { get; set; } = 3;
     }
 
     public sealed class BuildSettings
@@ -331,5 +334,17 @@ namespace LmpAiRelay
 
         /// <summary>相对服务端根目录或绝对路径。</summary>
         public string ManifestPath { get; set; } = "Plugins/AiRelay/modlist.json";
+    }
+
+    public sealed class PersonalitySettings
+    {
+        /// <summary>把自定义人格附加到所有 AI 角色上。</summary>
+        public bool Enabled { get; set; } = true;
+
+        public string Name { get; set; } = "任务控制";
+
+        /// <summary>自由文本人格设定，例如语气、口头禅、吐槽风格、禁用词。</summary>
+        public string Prompt { get; set; } =
+            "你说话像一位嘴毒但专业的飞行控制员：短句、冷幽默、偶尔阴阳怪气，但从不人身攻击。";
     }
 }

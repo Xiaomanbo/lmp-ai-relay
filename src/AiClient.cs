@@ -258,14 +258,31 @@ namespace LmpAiRelay
         {
             if (cfg.Taunt == null || !cfg.Taunt.Enabled || cfg.Taunt.Level <= 0) return "";
 
-            var sharper = cfg.Taunt.Level >= 2
-                ? "Level 2: sharper trash talk about the craft, loadout, or piloting mistake is allowed. "
-                : "Level 1: light, playful teasing only. ";
+            var sharper = cfg.Taunt.Level >= 3
+                ? "Level 3: be very sharp and savage with vivid sarcasm. Roast the design, loadout, crash, or piloting decision hard, " +
+                  "but keep every jab aimed at the game, never at the real person. "
+                : cfg.Taunt.Level >= 2
+                    ? "Level 2: sharper trash talk about the craft, loadout, or piloting mistake is allowed. "
+                    : "Level 1: light, playful teasing only. ";
 
             return "\n\nTAUNT RULE: In commentary you may mock the in-game vessel, loadout, crash, or combat mistake. " +
                    sharper +
                    "Never attack a real person's appearance, race, family, privacy, or identity; no slurs, threats, or harassment. " +
-                   "Keep it to one short line and make it clearly about the game.";
+                   "Keep it to one short line and make it clearly about the game. " +
+                   "If the data does not support a jab, do not force one.";
+        }
+
+        private static string BuildPersonalityRule(PluginConfig cfg)
+        {
+            if (cfg.Personality == null || !cfg.Personality.Enabled ||
+                string.IsNullOrWhiteSpace(cfg.Personality.Prompt))
+                return "";
+
+            var name = string.IsNullOrWhiteSpace(cfg.Personality.Name)
+                ? "任务控制"
+                : cfg.Personality.Name.Trim();
+
+            return "\n\nPERSONALITY (" + name + "): " + cfg.Personality.Prompt.Trim();
         }
 
         public static string BuildSystemPrompt(PluginConfig cfg)
@@ -278,7 +295,7 @@ namespace LmpAiRelay
                       "只返回 JSON：{\"should_send\":true|false,\"message\":\"...\"}"
                     : cfg.Ai.SystemPrompt;
 
-            return prompt + LanguageRule + BuildTauntRule(cfg);
+            return prompt + LanguageRule + BuildTauntRule(cfg) + BuildPersonalityRule(cfg);
         }
 
         public static string BuildQaSystemPrompt(PluginConfig cfg)
@@ -288,7 +305,7 @@ namespace LmpAiRelay
                 : "你是 KSP BDArmory 的玩法讲解员。简洁、准确地回答玩家问题，不要编造数据。" +
                   "只输出 JSON：{\"should_send\":true,\"message\":\"回答\"}。";
 
-            return prompt + LanguageRule;
+            return prompt + LanguageRule + BuildPersonalityRule(cfg);
         }
 
         public static string BuildBuildSystemPrompt(PluginConfig cfg)
@@ -298,7 +315,7 @@ namespace LmpAiRelay
                 : "你是 KSP 的建造工程师和讲解师。根据 VAB/SPH 数据评价飞船设计。" +
                   "只输出 JSON：{\"should_send\":true,\"message\":\"回答\"}。";
 
-            return prompt + LanguageRule;
+            return prompt + LanguageRule + BuildTauntRule(cfg) + BuildPersonalityRule(cfg);
         }
 
         public static string BuildBuildUserPrompt(ServerSnapshot snapshot)

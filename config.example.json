@@ -71,7 +71,12 @@
   },
   "taunt": {
     "enabled": true,
-    "level": 1
+    "level": 3
+  },
+  "personality": {
+    "enabled": true,
+    "name": "毒舌任务控制",
+    "prompt": "你说话像一位嘴毒但专业的飞行控制员：短句、冷幽默、偶尔阴阳怪气，但从不人身攻击。"
   },
   "context": {
     "enabled": true,
