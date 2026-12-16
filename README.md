@@ -379,6 +379,23 @@ powershell -ExecutionPolicy Bypass -File .\client\build-client.ps1 -KspDir "..\.
 
 BDA 生命值通过本地 `MissileFire` 反射读取。
 
+#### 自解压安装器
+
+客户端可以用一个自解压 EXE 安装：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\build-setup.ps1
+```
+
+生成 `BdaRelay-Setup-v0.6.0.exe`。双击后它会：
+
+- 检查 KSP_x64 是否正在运行；
+- 扫描所有本地磁盘的 `KSP_x64.exe`；
+- 向每个找到的 KSP 的 `GameData/BdaRelay` 解压客户端文件；
+- 覆盖前备份旧 `BdaRelay.dll` 为 `.bak`。
+
+如果 KSP 位于 `Program Files` 等受保护目录，需要右键以管理员身份运行。
+
 ### 嘲讽人格
 
 战况解说可以带轻度嘲讽，由 `taunt` 控制：

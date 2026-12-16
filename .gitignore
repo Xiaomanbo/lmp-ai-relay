@@ -25,6 +25,7 @@ tools/pylibs/
 
 # 发布包/备份文件
 *.zip
+*.exe
 *.bak
 *.pdb
 
