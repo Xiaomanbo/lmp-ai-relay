@@ -65,7 +65,7 @@ namespace BdaRelay
             if (HasModule(part, "ModuleEngines") || HasModule(part, "ModuleEnginesFX"))
                 return FailureKind.EngineFire;
 
-            if (HasModule(part, "ModuleWheelBrake"))
+            if (HasModule(part, "ModuleWheelBrakes"))
                 return FailureKind.BrakeFailure;
 
             if (HasModule(part, "ModuleControlSurface"))
@@ -178,33 +178,34 @@ namespace BdaRelay
 
         private static void DisableControlSurface(Part part)
         {
-            SetModuleMember(part, "ModuleControlSurface", "authority", 0f);
+            SetModuleMember(part, "ModuleControlSurface", "authorityLimiter", 0f);
+            SetModuleMember(part, "ModuleControlSurface", "maxAuthority", 0f);
             SetModuleMember(part, "ModuleControlSurface", "deploy", false);
         }
 
         private static void DisableBrake(Part part)
         {
-            SetModuleMember(part, "ModuleWheelBrake", "brakeFactor", 0f);
-            SetModuleMember(part, "ModuleWheelBrake", "brakeEnabled", false);
-            SetModuleMember(part, "ModuleWheelBrake", "brakes", false);
+            SetModuleMember(part, "ModuleWheelBrakes", "maxBrakeTorque", 0f);
+            SetModuleMember(part, "ModuleWheelBrakes", "brakeInput", 0f);
+            SetModuleMember(part, "ModuleWheelBrakes", "brakeTweakable", 0f);
         }
 
         private static void DisableReactionWheel(Part part)
         {
-            SetModuleMember(part, "ModuleReactionWheel", "authority", 0f);
-            SetModuleMember(part, "ModuleReactionWheel", "wheelState", 0);
+            SetModuleMember(part, "ModuleReactionWheel", "authorityLimiter", 0f);
+            SetModuleMember(part, "ModuleReactionWheel", "operational", false);
         }
 
         private static void DisableParachute(Part part)
         {
-            SetModuleMember(part, "ModuleParachute", "armed", false);
-            SetModuleMember(part, "ModuleParachute", "deployState", 0);
+            SetModuleMember(part, "ModuleParachute", "stagingEnabled", false);
+            SetModuleMember(part, "ModuleParachute", "deploymentState", 0);
         }
 
         private static void DisableSolar(Part part)
         {
             SetModuleMember(part, "ModuleDeployableSolarPanel", "deployState", 0);
-            SetModuleMember(part, "ModuleDeployableSolarPanel", "flowRate", 0f);
+            SetModuleMember(part, "ModuleDeployableSolarPanel", "stagingEnabled", false);
         }
 
         private static void DamagePart(Part part)
@@ -291,14 +292,16 @@ namespace BdaRelay
                         break;
 
                     case FailureKind.HydraulicFailure:
-                        SetModuleMember(part, "ModuleControlSurface", "authority", 0f);
+                        SetModuleMember(part, "ModuleControlSurface", "authorityLimiter", 0f);
+                        SetModuleMember(part, "ModuleControlSurface", "maxAuthority", 0f);
+                        SetModuleMember(part, "ModuleControlSurface", "deploy", false);
                         CreateEffect(new Color(1f, 0.85f, 0.2f, 0.8f), 16f, true, 2.6f);
                         break;
 
                     case FailureKind.BrakeFailure:
-                        SetModuleMember(part, "ModuleWheelBrake", "brakeFactor", 0f);
-                        SetModuleMember(part, "ModuleWheelBrake", "brakeEnabled", false);
-                        SetModuleMember(part, "ModuleWheelBrake", "brakes", false);
+                        SetModuleMember(part, "ModuleWheelBrakes", "maxBrakeTorque", 0f);
+                        SetModuleMember(part, "ModuleWheelBrakes", "brakeInput", 0f);
+                        SetModuleMember(part, "ModuleWheelBrakes", "brakeTweakable", 0f);
                         CreateEffect(new Color(1f, 0.35f, 0.1f, 0.75f), 12f, true, 2.4f);
                         break;
 
@@ -308,17 +311,20 @@ namespace BdaRelay
                         break;
 
                     case FailureKind.ParachuteFailure:
-                        SetModuleMember(part, "ModuleParachute", "armed", false);
+                        SetModuleMember(part, "ModuleParachute", "stagingEnabled", false);
+                        SetModuleMember(part, "ModuleParachute", "deploymentState", 0);
                         CreateEffect(new Color(0.9f, 0.8f, 0.8f, 0.5f), 8f, true, 2.0f);
                         break;
 
                     case FailureKind.SolarFailure:
                         SetModuleMember(part, "ModuleDeployableSolarPanel", "deployState", 0);
+                        SetModuleMember(part, "ModuleDeployableSolarPanel", "stagingEnabled", false);
                         CreateEffect(new Color(0.4f, 0.7f, 1f, 0.8f), 12f, true, 2.2f);
                         break;
 
                     case FailureKind.ReactionWheelFailure:
-                        SetModuleMember(part, "ModuleReactionWheel", "authority", 0f);
+                        SetModuleMember(part, "ModuleReactionWheel", "authorityLimiter", 0f);
+                        SetModuleMember(part, "ModuleReactionWheel", "operational", false);
                         CreateEffect(new Color(1f, 0.8f, 0.2f, 0.8f), 10f, true, 2.4f);
                         break;
 
