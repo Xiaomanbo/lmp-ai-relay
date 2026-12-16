@@ -209,6 +209,8 @@ internal static class BdaRelaySetup
             }
 
             MoveExtraMods(kspDir, gameData);
+            ClearModuleManagerCaches(gameData);
+            Console.WriteLine("  已清除 ModuleManager 缓存，首次启动会重新生成（可能几分钟，请不要强退）。");
             Console.WriteLine("  安装路径: " + Path.Combine(gameData, "BdaRelay"));
             return true;
         }
@@ -299,6 +301,29 @@ internal static class BdaRelaySetup
             catch (Exception e)
             {
                 Console.WriteLine("  无法移动额外模组 " + name + "：" + e.Message);
+            }
+        }
+    }
+
+    private static void ClearModuleManagerCaches(string gameData)
+    {
+        var names = new[]
+        {
+            "ModuleManager.ConfigCache",
+            "ModuleManager.ConfigSHA",
+            "ModuleManager.Physics",
+            "ModuleManager.TechTree"
+        };
+
+        foreach (var name in names)
+        {
+            try
+            {
+                var path = Path.Combine(gameData, name);
+                if (File.Exists(path)) File.Delete(path);
+            }
+            catch
+            {
             }
         }
     }

@@ -395,7 +395,10 @@ LMP-Modpack-Setup-v17.exe
 - 确认后替换所选实例 `GameData` 中包内的模组目录；
 - 未包含在包内的额外模组移动到 `GameData_Installer_Removed_*` 备份目录；
 - 保留目标 KSP 的 `Squad`、`SquadExpansion`、`Custom`；
-- 解压后叠加 `BdaRelay 0.6.0`。
+- 解压后叠加 `BdaRelay 0.6.0`；
+- 清除 `ModuleManager.ConfigCache / ConfigSHA / Physics / TechTree`，让 KSP 首次启动重建缓存。
+
+首次启动在“加载部件升级”阶段可能停留数分钟，这是 ModuleManager 重建补丁缓存，不是卡死；请等它完成，不要强退。如果超过 10 分钟且 CPU 为 0，请把 KSP 目录下的 `KSP.log` 末尾发来排查。
 
 不联网，所有文件都在 EXE 内。Windows 单个 PE 文件有 4GB 限制，所以原版 `Squad/SquadExpansion` 不重复打包。
 
