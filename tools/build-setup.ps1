@@ -8,7 +8,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 
 if (-not $OverlayZip) { $OverlayZip = Join-Path $root "BdaRelay-v0.6.0.zip" }
-if (-not $OutFile) { $OutFile = Join-Path $root "LMP-Modpack-Setup-v17b.exe" }
+if (-not $OutFile) { $OutFile = Join-Path $root "LMP-Modpack-Setup-v17c.exe" }
 if (-not $PayloadZip) {
     $PayloadZip = Join-Path $root "build\LMP-pack-v17-trimmed.zip"
 }
@@ -41,6 +41,7 @@ $cscArgs = @(
     "/langversion:5",
     "/codepage:65001",
     "/out:$stub",
+    "/win32manifest:$PSScriptRoot\BdaRelaySetup.manifest",
     "/resource:$OverlayZip,BdaRelayOverlay.zip"
 )
 foreach ($ref in $refs) { $cscArgs += "/reference:$ref" }

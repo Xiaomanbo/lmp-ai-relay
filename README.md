@@ -384,7 +384,7 @@ BDA 生命值通过本地 `MissileFire` 反射读取。
 完整的离线客户端模组包安装器：
 
 ```text
-LMP-Modpack-Setup-v17b.exe
+LMP-Modpack-Setup-v17c.exe
 ```
 
 它内嵌完整客户端模组包（不含原版 `Squad/SquadExpansion` 与空的 `Custom`，这三项安装时保留目标 KSP 里的原版）和最新的 `BdaRelay 0.6.0`。双击后：
@@ -408,10 +408,12 @@ LMP-Modpack-Setup-v17b.exe
 powershell -ExecutionPolicy Bypass -File .\tools\build-setup.ps1 `
   -PayloadZip ".\build\LMP-pack-v17-trimmed.zip" `
   -OverlayZip ".\BdaRelay-v0.6.0.zip" `
-  -OutFile ".\LMP-Modpack-Setup-v17b.exe"
+  -OutFile ".\LMP-Modpack-Setup-v17c.exe"
 ```
 
-如果 KSP 位于 `Program Files` 等受保护目录，需要右键以管理员身份运行。
+安装器清单要求 `requireAdministrator`，启动时会弹 UAC；并且在删除任何模组目录前先对 GameData 做写入测试，没有权限会直接报错，不会留下半套文件。
+
+如果 KSP 位于 `Program Files` 等受保护目录，右键“以管理员身份运行”（正常双击也会弹 UAC）。
 
 ### 嘲讽人格
 

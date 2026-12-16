@@ -177,6 +177,7 @@ internal static class BdaRelaySetup
         {
             var gameData = Path.Combine(kspDir, "GameData");
             Directory.CreateDirectory(gameData);
+            EnsureWriteAccess(gameData);
 
             using (var stream = OpenPayload())
             using (var archive = new ZipArchive(stream, ZipArchiveMode.Read))
@@ -302,6 +303,20 @@ internal static class BdaRelaySetup
             {
                 Console.WriteLine("  无法移动额外模组 " + name + "：" + e.Message);
             }
+        }
+    }
+
+    private static void EnsureWriteAccess(string gameData)
+    {
+        var probe = Path.Combine(gameData, ".bda_write_test_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            File.WriteAllText(probe, "test");
+            File.Delete(probe);
+        }
+        catch (Exception e)
+        {
+            throw new IOException("GameData 没有写入权限，请右键以管理员身份运行安装器。(" + e.Message + ")");
         }
     }
 
