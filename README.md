@@ -416,6 +416,27 @@ powershell -ExecutionPolicy Bypass -File .\tools\build-setup.ps1 `
 
 如果 KSP 位于 `Program Files` 等受保护目录，右键“以管理员身份运行”（正常双击也会弹 UAC）。
 
+#### 在线下载版安装器
+
+不想带 3GB 文件，可以用在线版：
+
+```text
+LMP-Modpack-Online-Setup-v17e.exe
+```
+
+- 体积只有几十 KB
+- 从这台服务器的 Caddy 地址下载：
+  `https://xiaomanbolmp.seven-cloud.cn/file/LMP-pack-v17-trimmed.zip`
+- 下载和解压都有控制台进度条
+- 同样支持实例选择、管理员权限检查、写入预检、清理 MM 缓存、移除 BahaTurret
+- 需要客户端能访问上述 HTTPS 地址
+
+服务器上的完整包位于：
+
+```text
+C:\LMP SERVER PACK\PACKS\LMP-pack-v17-trimmed.zip
+```
+
 ### 嘲讽人格
 
 战况解说可以带轻度嘲讽，由 `taunt` 控制：

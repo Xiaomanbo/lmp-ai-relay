@@ -1,0 +1,482 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+using System.Reflection;
+using System.Text;
+using System.Threading;
+
+internal static class BdaRelayOnlineSetup
+{
+    private const string DefaultUrl = "https://xiaomanbolmp.seven-cloud.cn/file/LMP-pack-v17-trimmed.zip";
+    private const string OverlayResource = "BdaRelayOverlay.zip";
+
+    private static int Main(string[] args)
+    {
+        try { Console.OutputEncoding = Encoding.UTF8; } catch { }
+
+        var noPause = false;
+        var yes = false;
+        var checkOnly = false;
+        var url = DefaultUrl;
+        string forcedTarget = null;
+        string tempDir = null;
+
+        for (var i = 0; i < args.Length; i++)
+        {
+            if (string.Equals(args[i], "--no-pause", StringComparison.OrdinalIgnoreCase)) noPause = true;
+            else if (string.Equals(args[i], "--yes", StringComparison.OrdinalIgnoreCase)) yes = true;
+            else if (string.Equals(args[i], "--check", StringComparison.OrdinalIgnoreCase)) checkOnly = true;
+            else if (args[i].StartsWith("--url=", StringComparison.OrdinalIgnoreCase))
+                url = args[i].Substring("--url=".Length).Trim('"');
+            else if (args[i].StartsWith("--target=", StringComparison.OrdinalIgnoreCase))
+                forcedTarget = args[i].Substring("--target=".Length).Trim('"');
+            else if (args[i].StartsWith("--temp=", StringComparison.OrdinalIgnoreCase))
+                tempDir = args[i].Substring("--temp=".Length).Trim('"');
+        }
+
+        try
+        {
+            try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; } catch { }
+
+            Console.WriteLine("LMP 客户端模组包在线安装器");
+            Console.WriteLine("下载地址: " + url);
+
+            if (checkOnly)
+                return CheckUrl(url);
+
+            Console.WriteLine("正在检查 KSP 是否运行...");
+            if (Process.GetProcessesByName("KSP_x64").Length > 0)
+            {
+                Console.WriteLine("检测到 KSP_x64.exe 正在运行，请先关闭游戏再安装。");
+                return 2;
+            }
+
+            Console.WriteLine("正在搜索所有本地磁盘的 KSP_x64.exe...");
+            List<string> found;
+            if (!string.IsNullOrWhiteSpace(forcedTarget))
+            {
+                found = new List<string> { Path.GetFullPath(forcedTarget) };
+                Console.WriteLine("测试目标: " + found[0]);
+            }
+            else
+            {
+                found = FindAllKsp();
+            }
+
+            if (found.Count == 0)
+            {
+                Console.WriteLine("没有找到带 GameData 的 KSP 实例（KSP_x64.exe）。");
+                Pause(noPause);
+                return 1;
+            }
+
+            if (string.IsNullOrWhiteSpace(forcedTarget))
+            {
+                Console.WriteLine("找到 " + found.Count + " 个带 GameData 的 KSP 实例：");
+                for (var i = 0; i < found.Count; i++) Console.WriteLine("  [" + (i + 1) + "] " + found[i]);
+            }
+
+            var selected = string.IsNullOrWhiteSpace(forcedTarget) ? ChooseInstance(found) : found[0];
+            if (string.IsNullOrWhiteSpace(selected))
+            {
+                Console.WriteLine("已取消安装。");
+                Pause(noPause);
+                return 0;
+            }
+
+            Console.WriteLine();
+            Console.WriteLine("目标实例: " + selected);
+            Console.WriteLine("将把完整客户端模组包安装到: " + Path.Combine(selected, "GameData"));
+            if (!yes)
+            {
+                Console.Write("输入 YES 继续，其他任意输入取消：");
+                var confirm = Console.ReadLine();
+                if (!string.Equals((confirm ?? "").Trim(), "YES", StringComparison.OrdinalIgnoreCase))
+                {
+                    Console.WriteLine("已取消安装。");
+                    Pause(noPause);
+                    return 0;
+                }
+            }
+
+            var tempDirectory = string.IsNullOrWhiteSpace(tempDir) ? Path.GetTempPath() : Path.GetFullPath(tempDir);
+            var tempZip = Path.Combine(tempDirectory, "LMP-Modpack-v17-" + Guid.NewGuid().ToString("N") + ".zip");
+            try
+            {
+                Console.WriteLine("开始下载完整包（约 2.87 GB）...");
+                Download(url, tempZip);
+                Console.WriteLine("下载完成，开始解压...");
+                var ok = InstallFullPack(selected, tempZip);
+                Console.WriteLine(ok ? "安装完成。" : "安装失败。");
+                Console.WriteLine("注意：GameData 根目录的旧压缩包不会自动删除。");
+                Pause(noPause);
+                return ok ? 0 : 3;
+            }
+            finally
+            {
+                try { if (File.Exists(tempZip)) File.Delete(tempZip); } catch { }
+            }
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("安装失败：" + e.Message);
+            Pause(noPause);
+            return 4;
+        }
+    }
+
+    private static int CheckUrl(string url)
+    {
+        try
+        {
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.Method = "HEAD";
+            req.Timeout = 30000;
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            {
+                Console.WriteLine("HTTP " + (int)resp.StatusCode + "，Content-Length=" + resp.ContentLength);
+            }
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("URL 不可用：" + e.Message);
+            return 1;
+        }
+    }
+
+    private static void Download(string url, string dest)
+    {
+        var req = (HttpWebRequest)WebRequest.Create(url);
+        req.Method = "GET";
+        req.UserAgent = "LMP-Modpack-Setup";
+        req.Timeout = 30000;
+        req.ReadWriteTimeout = 600000;
+        req.AllowAutoRedirect = true;
+
+        using (var resp = (HttpWebResponse)req.GetResponse())
+        using (var input = resp.GetResponseStream())
+        using (var output = File.Create(dest))
+        {
+            if (input == null) throw new IOException("服务器没有返回数据。");
+
+            var total = resp.ContentLength;
+            long done = 0;
+            var buffer = new byte[1024 * 1024];
+            var lastDraw = DateTime.MinValue;
+
+            int read;
+            while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                output.Write(buffer, 0, read);
+                done += read;
+
+                var now = DateTime.UtcNow;
+                if ((now - lastDraw).TotalMilliseconds >= 250)
+                {
+                    DrawProgress("下载", done, total);
+                    lastDraw = now;
+                }
+            }
+
+            if (total > 0 && done != total)
+                throw new IOException("下载不完整：" + done + "/" + total);
+            DrawProgress("下载", done, total > 0 ? total : done);
+            Console.WriteLine();
+        }
+    }
+
+    private static bool InstallFullPack(string kspDir, string zipPath)
+    {
+        try
+        {
+            var gameData = Path.Combine(kspDir, "GameData");
+            Directory.CreateDirectory(gameData);
+            EnsureWriteAccess(gameData);
+
+            using (var stream = File.OpenRead(zipPath))
+            using (var archive = new ZipArchive(stream, ZipArchiveMode.Read))
+            {
+                var packageDirs = GetTopLevelDirs(archive);
+                Console.WriteLine("包内模组目录: " + packageDirs.Count + "，开始替换目标目录...");
+
+                foreach (var dir in packageDirs)
+                {
+                    var target = Path.Combine(gameData, dir);
+                    if (Directory.Exists(target))
+                    {
+                        Console.WriteLine("  替换 " + dir);
+                        Directory.Delete(target, true);
+                    }
+                }
+
+                var total = 0;
+                foreach (var e in archive.Entries) if (!string.IsNullOrEmpty(e.Name)) total++;
+                var count = ExtractArchive(archive, gameData, null, total);
+                Console.WriteLine("  已解压完整包 " + count + " 个文件。");
+            }
+
+            using (var overlay = Assembly.GetExecutingAssembly().GetManifestResourceStream(OverlayResource))
+            {
+                if (overlay == null) throw new InvalidDataException("缺少 BdaRelay 叠加包。");
+                using (var overlayArchive = new ZipArchive(overlay, ZipArchiveMode.Read))
+                {
+                    var overlayCount = ExtractArchive(overlayArchive, kspDir, null, 0);
+                    Console.WriteLine("  已叠加 BdaRelay 0.6.1：" + overlayCount + " 个文件。");
+                }
+            }
+
+            MoveExtraMods(kspDir, gameData, zipPath);
+            RemoveObsoleteFiles(gameData);
+            ClearModuleManagerCaches(gameData);
+            Console.WriteLine("  已清除 ModuleManager 缓存，首次启动会重新生成（可能几分钟，请不要强退）。");
+            Console.WriteLine("  安装路径: " + Path.Combine(gameData, "BdaRelay"));
+            return true;
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("  安装失败：" + e.Message);
+            return false;
+        }
+    }
+
+    private static void EnsureWriteAccess(string gameData)
+    {
+        var probe = Path.Combine(gameData, ".bda_write_test_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            File.WriteAllText(probe, "test");
+            File.Delete(probe);
+        }
+        catch (Exception e)
+        {
+            throw new IOException("GameData 没有写入权限，请先以管理员身份运行。(" + e.Message + ")");
+        }
+    }
+
+    private static HashSet<string> GetTopLevelDirs(ZipArchive archive)
+    {
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in archive.Entries)
+        {
+            var name = entry.FullName.Replace('\\', '/');
+            var slash = name.IndexOf('/');
+            if (slash > 0) result.Add(name.Substring(0, slash));
+        }
+        return result;
+    }
+
+    private static int ExtractArchive(ZipArchive archive, string destRoot, string requiredRoot, int total)
+    {
+        var root = Path.GetFullPath(destRoot) + Path.DirectorySeparatorChar;
+        var count = 0;
+        foreach (var entry in archive.Entries)
+        {
+            if (string.IsNullOrEmpty(entry.Name)) continue;
+
+            var relative = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+            if (!string.IsNullOrEmpty(requiredRoot))
+            {
+                var prefix = requiredRoot.Replace('/', Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                if (!relative.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                relative = relative.Substring(prefix.Length);
+            }
+
+            var dest = Path.GetFullPath(Path.Combine(destRoot, relative));
+            if (!dest.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue;
+
+            var dir = Path.GetDirectoryName(dest);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+            using (var input = entry.Open())
+            using (var output = File.Create(dest))
+                input.CopyTo(output);
+
+            count++;
+            if (total > 0 && count % 10 == 0)
+                DrawProgress("解压", count, total);
+        }
+
+        if (total > 0)
+        {
+            DrawProgress("解压", total, total);
+            Console.WriteLine();
+        }
+        return count;
+    }
+
+    private static void MoveExtraMods(string kspDir, string gameData, string zipPath)
+    {
+        HashSet<string> packageDirs;
+        using (var stream = File.OpenRead(zipPath))
+        using (var archive = new ZipArchive(stream, ZipArchiveMode.Read))
+            packageDirs = GetTopLevelDirs(archive);
+        packageDirs.Add("BdaRelay");
+        packageDirs.Add("Squad");
+        packageDirs.Add("SquadExpansion");
+        packageDirs.Add("Custom");
+
+        string backupRoot = null;
+        foreach (var dir in Directory.GetDirectories(gameData))
+        {
+            var name = Path.GetFileName(dir);
+            if (packageDirs.Contains(name)) continue;
+
+            if (backupRoot == null)
+            {
+                backupRoot = Path.Combine(kspDir, "GameData_Installer_Removed_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+                Directory.CreateDirectory(backupRoot);
+            }
+
+            try
+            {
+                Directory.Move(dir, Path.Combine(backupRoot, name));
+                Console.WriteLine("  未包含的模组已移动到备份: " + name);
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine("  无法移动额外模组 " + name + "：" + e.Message);
+            }
+        }
+    }
+
+    private static void RemoveObsoleteFiles(string gameData)
+    {
+        try
+        {
+            var old = Path.Combine(gameData, "BDArmory", "Plugins", "BahaTurret.dll");
+            if (File.Exists(old))
+            {
+                File.Delete(old);
+                Console.WriteLine("  已移除遗留的 BDArmory/Plugins/BahaTurret.dll。");
+            }
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("  移除 BahaTurret.dll 失败：" + e.Message);
+        }
+    }
+
+    private static void ClearModuleManagerCaches(string gameData)
+    {
+        foreach (var name in new[] { "ModuleManager.ConfigCache", "ModuleManager.ConfigSHA", "ModuleManager.Physics", "ModuleManager.TechTree" })
+        {
+            try
+            {
+                var path = Path.Combine(gameData, name);
+                if (File.Exists(path)) File.Delete(path);
+            }
+            catch { }
+        }
+    }
+
+    private static void DrawProgress(string label, long current, long total)
+    {
+        const int width = 36;
+        var percent = total > 0 ? Math.Min(100, (int)(current * 100 / total)) : 0;
+        var filled = width * percent / 100;
+        if (filled < 0) filled = 0;
+        if (filled > width) filled = width;
+        var bar = new string('#', filled) + new string('.', width - filled);
+        Console.Write("\r" + label + " [" + bar + "] " + percent.ToString("0") + "%  " + FormatBytes(current));
+        if (total > 0) Console.Write(" / " + FormatBytes(total));
+        Console.Write("   ");
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        if (bytes >= 1024L * 1024 * 1024) return (bytes / (1024.0 * 1024 * 1024)).ToString("0.00") + " GB";
+        if (bytes >= 1024L * 1024) return (bytes / (1024.0 * 1024)).ToString("0.0") + " MB";
+        if (bytes >= 1024) return (bytes / 1024.0).ToString("0.0") + " KB";
+        return bytes + " B";
+    }
+
+    private static string ChooseInstance(List<string> found)
+    {
+        if (found.Count == 1)
+        {
+            Console.WriteLine("只有 1 个实例，直接选择: " + found[0]);
+            return found[0];
+        }
+
+        while (true)
+        {
+            Console.Write("请输入要安装的实例编号（0 取消）：");
+            var input = Console.ReadLine();
+            if (input == null) return null;
+            input = input.Trim();
+            if (input == "0") return null;
+            int index;
+            if (int.TryParse(input, out index) && index >= 1 && index <= found.Count)
+                return found[index - 1];
+            Console.WriteLine("无效编号，请重新输入。");
+        }
+    }
+
+    private static void Pause(bool noPause)
+    {
+        if (noPause) return;
+        try
+        {
+            Console.WriteLine("按任意键退出...");
+            Console.ReadKey(true);
+        }
+        catch { }
+    }
+
+    private static List<string> FindAllKsp()
+    {
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var drive in DriveInfo.GetDrives())
+        {
+            try
+            {
+                if (!drive.IsReady) continue;
+                if (drive.DriveType != DriveType.Fixed && drive.DriveType != DriveType.Removable) continue;
+                Console.WriteLine("扫描 " + drive.Name + "...");
+                SearchDirectory(drive.RootDirectory.FullName, result, seen);
+            }
+            catch { }
+        }
+        return result;
+    }
+
+    private static void SearchDirectory(string directory, List<string> result, HashSet<string> seen)
+    {
+        try
+        {
+            foreach (var file in Directory.GetFiles(directory, "KSP_x64.exe"))
+            {
+                var full = Path.GetFullPath(file);
+                var kspDir = Path.GetDirectoryName(full);
+                if (string.IsNullOrEmpty(kspDir)) continue;
+                if (!seen.Add(kspDir)) continue;
+                if (!Directory.Exists(Path.Combine(kspDir, "GameData")))
+                {
+                    Console.WriteLine("  跳过（没有 GameData）: " + kspDir);
+                    continue;
+                }
+                result.Add(kspDir);
+                Console.WriteLine("  找到: " + kspDir);
+            }
+
+            foreach (var sub in Directory.GetDirectories(directory))
+            {
+                var name = Path.GetFileName(sub);
+                if (string.Equals(name, "$Recycle.Bin", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "System Volume Information", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "Windows", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "Windows.old", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                try { if ((File.GetAttributes(sub) & FileAttributes.ReparsePoint) != 0) continue; }
+                catch { continue; }
+                SearchDirectory(sub, result, seen);
+            }
+        }
+        catch { }
+    }
+}
