@@ -145,28 +145,31 @@ namespace BdaRelay
                 {
                     alignment = TextAnchor.MiddleCenter,
                     wordWrap = true,
-                    fontSize = Math.Max(26, Screen.height / 24),
+                    fontSize = Math.Max(26, Screen.height / 26),
                     fontStyle = FontStyle.Bold
                 };
                 _titleStyle.normal.textColor = new Color(1f, 0.85f, 0.25f);
 
                 _bodyStyle = new GUIStyle(GUI.skin.label)
                 {
-                    alignment = TextAnchor.MiddleCenter,
+                    alignment = TextAnchor.UpperCenter,
                     wordWrap = true,
-                    fontSize = Math.Max(16, Screen.height / 52)
+                    fontSize = Math.Max(16, Screen.height / 56)
                 };
                 _bodyStyle.normal.textColor = Color.white;
             }
 
             var remaining = Math.Max(0, Mathf.CeilToInt(_quitAt - Time.realtimeSinceStartup));
-            var margin = Math.Max(24, Screen.width / 20);
-            var rect = new Rect(margin, Screen.height * 0.16f, Screen.width - margin * 2, Screen.height * 0.7f);
+            var margin = Math.Max(28, Screen.width / 14);
+            var width = Screen.width - margin * 2;
+            var titleRect = new Rect(margin, Screen.height * 0.12f, width, Math.Max(90f, Screen.height * 0.16f));
+            var bodyRect = new Rect(margin, titleRect.yMax + 14f, width, Screen.height * 0.46f);
+            var footerRect = new Rect(margin, Screen.height * 0.80f, width, Screen.height * 0.12f);
 
-            GUI.Label(rect, "模组校验失败\nMod list verification failed", _titleStyle);
-            GUI.Label(new Rect(rect.x, rect.y + rect.height * 0.22f, rect.width, rect.height * 0.62f),
-                _message + "\n\n请按服务器提供的模组列表安装，多一个或少一个都不行。" +
-                "\n\nKSP 将在 " + remaining + " 秒后自动退出。", _bodyStyle);
+            GUI.Label(titleRect, "模组校验失败\nMod list verification failed", _titleStyle);
+            GUI.Label(bodyRect,
+                _message + "\n\n请按服务器提供的模组列表安装，多一个或少一个都不行。", _bodyStyle);
+            GUI.Label(footerRect, "KSP 将在 " + remaining + " 秒后自动退出。", _bodyStyle);
         }
 
         private static byte[] BuildManifest()

@@ -384,10 +384,10 @@ BDA 生命值通过本地 `MissileFire` 反射读取。
 完整的离线客户端模组包安装器：
 
 ```text
-LMP-Modpack-Setup-v17d.exe
+LMP-Modpack-Setup-v17e.exe
 ```
 
-它内嵌完整客户端模组包（不含原版 `Squad/SquadExpansion` 与空的 `Custom`，这三项安装时保留目标 KSP 里的原版）和最新的 `BdaRelay 0.6.0`。双击后：
+它内嵌完整客户端模组包（不含原版 `Squad/SquadExpansion` 与空的 `Custom`，这三项安装时保留目标 KSP 里的原版）和最新的 `BdaRelay 0.6.1`。双击后：
 
 - 检查 KSP_x64 是否正在运行；
 - 扫描所有本地磁盘的 `KSP_x64.exe`，只保留带 `GameData` 的实例；
@@ -395,7 +395,7 @@ LMP-Modpack-Setup-v17d.exe
 - 确认后替换所选实例 `GameData` 中包内的模组目录；
 - 未包含在包内的额外模组移动到 `GameData_Installer_Removed_*` 备份目录；
 - 保留目标 KSP 的 `Squad`、`SquadExpansion`、`Custom`；
-- 解压后叠加 `BdaRelay 0.6.0`；
+- 解压后叠加 `BdaRelay 0.6.1`；
 - 清除 `ModuleManager.ConfigCache / ConfigSHA / Physics / TechTree`，让 KSP 首次启动重建缓存；
 - 删除 BDArmory 遗留的 `Plugins/BahaTurret.dll`（它引用 KSP 1.12 已移除的 `KSPUtil`，会报“BahaTurret 缺 KSPUtil 前置”）。
 
@@ -408,8 +408,8 @@ LMP-Modpack-Setup-v17d.exe
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\tools\build-setup.ps1 `
   -PayloadZip ".\build\LMP-pack-v17-trimmed.zip" `
-  -OverlayZip ".\BdaRelay-v0.6.0.zip" `
-  -OutFile ".\LMP-Modpack-Setup-v17d.exe"
+  -OverlayZip ".\BdaRelay-v0.6.1.zip" `
+  -OutFile ".\LMP-Modpack-Setup-v17e.exe"
 ```
 
 安装器清单要求 `requireAdministrator`，启动时会弹 UAC；并且在删除任何模组目录前先对 GameData 做写入测试，没有权限会直接报错，不会留下半套文件。
