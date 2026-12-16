@@ -31,5 +31,9 @@ tools/pylibs/
 # 服务器生成的模组清单
 modlist.json
 
+# 服务器运行期玩家档案
+profiles.json
+profiles.json.tmp
+
 # 本地 SSH 密钥
 .git-ssh/

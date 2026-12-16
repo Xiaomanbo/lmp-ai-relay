@@ -26,6 +26,8 @@ internal static class Harness
             TestBdaSnapshot();
             TestConversationMemory();
             TestModCheckComparer();
+            TestPilotStoreAndBets();
+            TestBlackBox();
             TestAiClient(mock);
         }
 
@@ -362,6 +364,73 @@ internal static class Harness
         client.Mods.Remove("C");
         client.Dlls["A/a.dll"] = "hash2";
         Check("mod check rejects changed dll", !ModManifestComparer.Compare(server, client, out message));
+    }
+
+    private static void TestPilotStoreAndBets()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "lmp-ai-pilot-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            var store = new PilotStore();
+            store.Configure(path, 1000, 10, 1000, 2, 0);
+            store.Load();
+
+            var profile = store.GetOrCreate("Jeb");
+            Check("profile starts with balance", profile.Balance == 1000);
+
+            string message;
+            Check("place bet", store.PlaceBet("Jeb", "Val", 100, out message));
+            var afterBet = store.Get("Jeb");
+            Check("bet deducts balance", afterBet.Balance == 900 && afterBet.ActiveBetTarget == "Val");
+
+            var settled = store.SettleBets("Val");
+            Check("bet settles", settled.Count == 1 && settled[0].Payout == 200);
+            var afterSettle = store.Get("Jeb");
+            Check("bet payout", afterSettle.Balance == 1100 && afterSettle.ActiveBetTarget == "");
+
+            store.RecordDeath("Val", "Jeb", "20mm", "Val Craft", false);
+            var killer = store.Get("Jeb");
+            var victim = store.Get("Val");
+            Check("kill counted", killer.Kills == 1 && killer.WeaponKills["20mm"] == 1);
+            Check("death counted", victim.Deaths == 1 && victim.Crashes == 0);
+
+            var reloaded = new PilotStore();
+            reloaded.Configure(path, 1000, 10, 1000, 2, 0);
+            reloaded.Load();
+            Check("profile persists", reloaded.Get("Jeb").Kills == 1);
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    private static void TestBlackBox()
+    {
+        var recorder = new BlackBoxRecorder();
+        recorder.Add("Jeb", new BlackBoxSample
+        {
+            TimeUtc = DateTime.UtcNow.AddSeconds(-2).ToString("o"),
+            Vessel = "Test Craft",
+            AltitudeM = 500,
+            SpeedMps = 200,
+            Parts = 40
+        });
+        recorder.Add("Jeb", new BlackBoxSample
+        {
+            TimeUtc = DateTime.UtcNow.AddSeconds(-1).ToString("o"),
+            Vessel = "Test Craft",
+            AltitudeM = 100,
+            SpeedMps = 350,
+            Parts = 20
+        });
+
+        var report = recorder.Build("Jeb", Guid.NewGuid().ToString(), "Test Craft",
+            "Val", "20mm", "Destroyed", new List<string> { "hit" });
+        Check("black box samples", report.SampleCount == 2);
+        Check("black box max speed", report.MaxSpeedMps == 350);
+        Check("black box min altitude", report.MinAltitudeM == 100);
+        Check("black box parts", report.MaxParts == 40 && report.MinParts == 20);
     }
 
     private static void TestAiClient(MockAiServer mock)

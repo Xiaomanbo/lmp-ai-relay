@@ -23,6 +23,9 @@ namespace LmpAiRelay
 
         /// <summary>玩家当前在 VAB/SPH 里编辑的飞船。</summary>
         public List<EditorSnapshot> Editors { get; set; } = new List<EditorSnapshot>();
+
+        /// <summary>黑匣子复盘模式：本次请求只分析这一份事故报告。</summary>
+        public BlackBoxReport BlackBox { get; set; }
     }
 
     public sealed class EditorSnapshot

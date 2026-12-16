@@ -143,6 +143,14 @@ lmp-ai-plugin/
 | `context.maxMessages` | `8` | 最多带多少条历史消息 |
 | `modCheck.enabled` | `true` | 严格模组校验；客户端多/少一个都拒绝 |
 | `modCheck.manifestPath` | `Plugins/AiRelay/modlist.json` | 服务端清单路径 |
+| `fun.enabled` | `true` | 趣味功能总开关 |
+| `fun.blackBoxEnabled` | `true` | 黑匣子事故复盘 |
+| `fun.profilesEnabled` | `true` | 飞行员档案/排行榜 |
+| `fun.bettingEnabled` | `true` | 虚拟币竞猜 |
+| `fun.startingBalance` | `1000` | 新玩家初始金币 |
+| `fun.minBet` / `fun.maxBet` | `10` / `1000` | 单次下注范围 |
+| `fun.payoutMultiplier` | `2` | 押中后返还 = 下注 × 倍数 |
+| `fun.profileFile` | `profiles.json` | 档案文件，相对配置文件目录 |
 
 ### “终端”是哪里？
 
@@ -352,7 +360,7 @@ powershell -ExecutionPolicy Bypass -File .\client\build-client.ps1 -KspDir "..\.
 ```json
 "taunt": {
   "enabled": true,
-  "level": 1
+  "level": 3
 }
 ```
 
@@ -377,12 +385,65 @@ powershell -ExecutionPolicy Bypass -File .\client\build-client.ps1 -KspDir "..\.
 
 - BDA 战况解说；
 - VAB/SPH 建造讲评；
-- `!bda` 玩法问答。
+- `!bda` 玩法问答；
+- 黑匣子事故复盘。
 
 人格文本在系统提示末尾，优先级高于前面的风格描述；但仍然受语言规则和安全边界约束。
 `personality.enabled=false` 可关闭。
 
 嘲讽只作用于战况解说，不会在 `!bda` 正常问答里攻击提问者。
+
+### 服务器趣味功能（纯服务端）
+
+这三项都不需要改客户端，也不影响严格模组校验。
+
+#### 1. AI 黑匣子
+
+服务端为每个玩家保留最近 90 秒/最多 80 个遥测采样。玩家坠毁或被击毁时，AI 根据最后遥测、
+最大/最小高度、极速、部件数、击杀者、武器和原因广播一段事故复盘。同一玩家默认 25 秒内只报告一次。
+
+#### 2. 飞行员档案与排行榜
+
+```
+!profile            查看自己
+!profile Jeb        查看别人
+!top                击杀榜前 5
+```
+
+档案统计击杀、死亡、坠机、常用武器、最近飞船；外号会按战绩自动变化，例如“跑道杀手”“导弹狂魔”、
+“机炮艺术家”“空中屠夫”。数据保存在 `Plugins/AiRelay/profiles.json`。
+
+#### 3. 虚拟币竞猜
+
+```
+!balance
+!bet Jeb 100        押 Jeb 拿下下一个人头
+!bet cancel         取消当前下注，退回本金
+```
+
+- 新玩家 1000 金币；
+- 每人同时只有一个下注；
+- 押中后按 `payoutMultiplier` 返还（默认 2 倍，含本金）；
+- 只有产生“击杀者”时才结算；坠毁不会结算；
+- 余额、下注和档案一起保存。
+
+配置示例：
+
+```json
+"fun": {
+  "enabled": true,
+  "blackBoxEnabled": true,
+  "profilesEnabled": true,
+  "bettingEnabled": true,
+  "startingBalance": 1000,
+  "minBet": 10,
+  "maxBet": 1000,
+  "payoutMultiplier": 2,
+  "betCooldownSeconds": 5,
+  "blackBoxCooldownSeconds": 25,
+  "profileFile": "profiles.json"
+}
+```
 
 ### VAB/SPH 编辑器数据
 

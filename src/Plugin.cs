@@ -57,6 +57,18 @@ namespace LmpAiRelay
         private readonly Queue<DateTime> _buildCalls = new Queue<DateTime>();
         private DateTime? _lastBuildUtc;
         private readonly ConversationMemory _memory = new ConversationMemory();
+        private readonly PilotStore _pilots = new PilotStore();
+        private readonly BlackBoxRecorder _blackBox = new BlackBoxRecorder();
+        private readonly ConcurrentDictionary<string, DateTime> _lastBlackBoxReportUtc =
+            new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<Guid, DateTime> _recentDeaths =
+            new ConcurrentDictionary<Guid, DateTime>();
+        private readonly ConcurrentDictionary<Guid, string> _vesselSituations =
+            new ConcurrentDictionary<Guid, string>();
+        private readonly ConcurrentDictionary<Guid, float> _vesselThrottle =
+            new ConcurrentDictionary<Guid, float>();
+        private readonly ConcurrentDictionary<Guid, DateTime> _lastTelemetryUtc =
+            new ConcurrentDictionary<Guid, DateTime>();
 
         private readonly ConcurrentDictionary<Guid, BdaOperatorState> _bdaOperators =
             new ConcurrentDictionary<Guid, BdaOperatorState>();
@@ -105,6 +117,7 @@ namespace LmpAiRelay
                 _configWriteUtc = File.GetLastWriteTimeUtc(_configPath);
 
                 ApplyStartupArguments();
+                InitializeFunState();
                 LoadModManifest();
 
                 LunaLog.Info($"{Tag} 配置路径: {_configPath}" + (created ? "（已生成默认配置，请填写 API Key）" : ""));
@@ -177,6 +190,7 @@ namespace LmpAiRelay
                 LmpModInterface.UnregisterModHandler("EditorVAB");
                 LmpModInterface.UnregisterModHandler("ModCheck");
                 UnregisterConsoleCommand();
+                _pilots.Save();
                 _cts?.Cancel();
                 _loop?.Wait(TimeSpan.FromSeconds(3));
             }
@@ -230,6 +244,9 @@ namespace LmpAiRelay
                 // BDA 玩法问答：!bda <问题>，拦截后广播回答。
                 if (TryHandleQaChat(client, data as ChatMsgData, messageData)) return;
 
+                // 服务器趣味功能：!profile / !top / !balance / !bet。
+                if (TryHandleFunChat(client, data as ChatMsgData, messageData)) return;
+
                 // 聊天命令 !ai：只接受已认证玩家本人发送的消息，并拦截，避免命令刷屏。
                 if (data is ChatMsgData chat &&
                     client != null && client.Authenticated &&
@@ -261,6 +278,11 @@ namespace LmpAiRelay
 
                 if (data is VesselUpdateMsgData update && !string.IsNullOrWhiteSpace(update.Name))
                     _vesselNames[vesselMsg.VesselId] = update.Name;
+                if (data is VesselUpdateMsgData situationUpdate &&
+                    !string.IsNullOrWhiteSpace(situationUpdate.Situation))
+                    _vesselSituations[vesselMsg.VesselId] = situationUpdate.Situation;
+                if (data is VesselFlightStateMsgData flightState)
+                    _vesselThrottle[vesselMsg.VesselId] = flightState.MainThrottle;
 
                 if (data is VesselRemoveMsgData remove)
                     HandleVesselRemoved(remove);
@@ -270,6 +292,9 @@ namespace LmpAiRelay
 
                 if (client != null && client.Authenticated && !string.IsNullOrWhiteSpace(client.PlayerName))
                     _vesselOwner[vesselMsg.VesselId] = client.PlayerName;
+
+                if (data is VesselPositionMsgData position)
+                    RecordBlackBoxTelemetry(vesselMsg.VesselId, position, client);
             }
             catch
             {
@@ -778,6 +803,10 @@ namespace LmpAiRelay
                     attackerId, "Test Attacker", player, Guid.Empty, "", true, 100f, 100f, 42, "机炮x2");
                 OnBdaMessage(null, operatorPacket, operatorPacket.Length);
 
+                var victimPacket = BuildBdaOperatorPacket(
+                    targetId, "Target Dummy", "TestVictim", Guid.Empty, "", false, 1f, 1f, 10, "");
+                OnBdaMessage(null, victimPacket, victimPacket.Length);
+
                 var killPacket = BuildBdaKillPacket(
                     targetId, "Target Dummy", attackerId, "Destroyed", "20mm");
                 OnBdaMessage(null, killPacket, killPacket.Length);
@@ -932,6 +961,381 @@ namespace LmpAiRelay
                 writer.Flush();
                 return stream.ToArray();
             }
+        }
+
+        private void InitializeFunState()
+        {
+            try
+            {
+                if (!_config.Fun.Enabled) return;
+
+                var baseDir = Path.GetDirectoryName(_configPath) ?? AppDomain.CurrentDomain.BaseDirectory;
+                var file = _config.Fun.ProfileFile;
+                if (!Path.IsPathRooted(file)) file = Path.Combine(baseDir, file);
+
+                _pilots.Configure(file, _config.Fun.StartingBalance, _config.Fun.MinBet,
+                    _config.Fun.MaxBet, _config.Fun.PayoutMultiplier, _config.Fun.BetCooldownSeconds);
+                _pilots.Load();
+                LunaLog.Info($"{Tag} 趣味功能已加载档案: {file}");
+            }
+            catch (Exception e)
+            {
+                LunaLog.Warning($"{Tag} 初始化趣味功能失败: {e.Message}");
+            }
+        }
+
+        private bool TryHandleFunChat(ClientStructure client, ChatMsgData chat, IClientMessageBase messageData)
+        {
+            if (client == null || !client.Authenticated || chat == null ||
+                string.IsNullOrWhiteSpace(chat.Text)) return false;
+            if (!string.Equals(chat.From, client.PlayerName, StringComparison.Ordinal)) return false;
+
+            var text = chat.Text.Trim();
+            var space = text.IndexOf(' ');
+            var command = (space < 0 ? text : text.Substring(0, space)).ToLowerInvariant();
+            if (command != "!profile" && command != "!top" && command != "!bet" && command != "!balance")
+                return false;
+
+            messageData.Handled = true;
+            var args = space < 0 ? "" : text.Substring(space + 1).Trim();
+
+            if (!_config.Fun.Enabled)
+            {
+                FunReply("趣味功能已关闭");
+                return true;
+            }
+
+            try
+            {
+                switch (command)
+                {
+                    case "!profile":
+                        HandleProfileCommand(client, args);
+                        break;
+                    case "!top":
+                        HandleTopCommand();
+                        break;
+                    case "!balance":
+                        HandleBalanceCommand(client);
+                        break;
+                    case "!bet":
+                        HandleBetCommand(client, args);
+                        break;
+                }
+            }
+            catch (Exception e)
+            {
+                LunaLog.Warning($"{Tag} 趣味命令失败: {e.Message}");
+                FunReply("命令处理失败");
+            }
+
+            return true;
+        }
+
+        private void FunReply(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            var prefix = string.IsNullOrWhiteSpace(_config.Output.Prefix) ? "[AI]" : _config.Output.Prefix.Trim();
+            BroadcastChatText(prefix + " " + text);
+        }
+
+        private void HandleProfileCommand(ClientStructure client, string args)
+        {
+            if (!_config.Fun.ProfilesEnabled)
+            {
+                FunReply("飞行员档案已关闭");
+                return;
+            }
+
+            var self = client.PlayerName;
+            var target = string.IsNullOrWhiteSpace(args) ? self : args.Trim();
+            var profile = string.Equals(target, self, StringComparison.OrdinalIgnoreCase)
+                ? _pilots.GetOrCreate(target)
+                : _pilots.Get(target);
+
+            if (profile == null)
+            {
+                FunReply($"没有找到玩家 {target} 的档案。");
+                return;
+            }
+
+            var weapon = profile.WeaponKills != null && profile.WeaponKills.Count > 0
+                ? profile.WeaponKills.OrderByDescending(p => p.Value).First().Key
+                : "暂无";
+            var callsign = string.IsNullOrWhiteSpace(profile.Callsign) ? "试飞员" : profile.Callsign;
+            var craft = string.IsNullOrWhiteSpace(profile.LastCraft) ? "暂无" : profile.LastCraft;
+
+            FunReply($"{profile.Name} | 外号: {callsign} | 击杀 {profile.Kills} / 死亡 {profile.Deaths} / 坠机 {profile.Crashes} | " +
+                     $"常用: {weapon} | 最近: {craft}");
+        }
+
+        private void HandleTopCommand()
+        {
+            if (!_config.Fun.ProfilesEnabled)
+            {
+                FunReply("飞行员档案已关闭");
+                return;
+            }
+
+            var top = _pilots.Top(5);
+            if (top.Count == 0)
+            {
+                FunReply("还没有飞行员记录。");
+                return;
+            }
+
+            var text = string.Join("; ", top.Select(p => $"{p.Name} {p.Kills}杀/{p.Deaths}死"));
+            FunReply("击杀榜: " + text);
+        }
+
+        private void HandleBalanceCommand(ClientStructure client)
+        {
+            if (!_config.Fun.BettingEnabled)
+            {
+                FunReply("押注功能已关闭");
+                return;
+            }
+
+            var profile = _pilots.GetOrCreate(client.PlayerName);
+            var bet = string.IsNullOrWhiteSpace(profile.ActiveBetTarget)
+                ? "未下注"
+                : $"已押 {profile.ActiveBetAmount} 在 {profile.ActiveBetTarget}";
+            FunReply($"{profile.Name} 金币: {profile.Balance} | {bet}");
+        }
+
+        private void HandleBetCommand(ClientStructure client, string args)
+        {
+            if (!_config.Fun.BettingEnabled)
+            {
+                FunReply("押注功能已关闭");
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(args))
+            {
+                FunReply("用法: !bet <玩家> <金额>，或 !bet cancel");
+                return;
+            }
+
+            var parts = args.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 1 && parts[0].Equals("cancel", StringComparison.OrdinalIgnoreCase))
+            {
+                string message;
+                _pilots.CancelBet(client.PlayerName, out message);
+                FunReply(message);
+                return;
+            }
+
+            int amount;
+            if (parts.Length < 2 || !int.TryParse(parts[parts.Length - 1], out amount))
+            {
+                FunReply("用法: !bet <玩家> <金额>，或 !bet cancel");
+                return;
+            }
+
+            var target = string.Join(" ", parts.Take(parts.Length - 1).ToArray());
+            if (string.IsNullOrWhiteSpace(target) || target.Contains("!"))
+            {
+                FunReply("玩家名无效。");
+                return;
+            }
+
+            var targetKnown = _pilots.Has(target) || IsOnlinePlayer(target);
+            if (!targetKnown)
+            {
+                FunReply($"没有找到玩家 {target}。");
+                return;
+            }
+
+            string betMessage;
+            if (!_pilots.PlaceBet(client.PlayerName, target, amount, out betMessage))
+            {
+                FunReply(betMessage);
+                return;
+            }
+
+            FunReply(betMessage);
+        }
+
+        private static bool IsOnlinePlayer(string name)
+        {
+            try
+            {
+                return ServerContext.Clients.Values.Any(c =>
+                    c != null && c.Authenticated &&
+                    string.Equals(c.PlayerName, name, StringComparison.OrdinalIgnoreCase));
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private void RecordBlackBoxTelemetry(Guid vesselId, VesselPositionMsgData position, ClientStructure client)
+        {
+            if (!_config.Fun.Enabled || !_config.Fun.BlackBoxEnabled) return;
+
+            string player = null;
+            if (client != null && client.Authenticated && !string.IsNullOrWhiteSpace(client.PlayerName))
+                player = client.PlayerName;
+            if (string.IsNullOrWhiteSpace(player))
+                _vesselOwner.TryGetValue(vesselId, out player);
+            if (string.IsNullOrWhiteSpace(player)) return;
+
+            var now = DateTime.UtcNow;
+            DateTime last;
+            if (_lastTelemetryUtc.TryGetValue(vesselId, out last) &&
+                (now - last).TotalMilliseconds < 500) return;
+            _lastTelemetryUtc[vesselId] = now;
+
+            var altitude = position.LatLonAlt != null && position.LatLonAlt.Length >= 3
+                ? position.LatLonAlt[2]
+                : 0;
+            var speed = 0.0;
+            if (position.VelocityVector != null && position.VelocityVector.Length >= 3)
+            {
+                var vx = position.VelocityVector[0];
+                var vy = position.VelocityVector[1];
+                var vz = position.VelocityVector[2];
+                speed = Math.Sqrt(vx * vx + vy * vy + vz * vz);
+            }
+
+            string vesselName;
+            if (!_vesselNames.TryGetValue(vesselId, out vesselName)) vesselName = "未知飞船";
+
+            var parts = 0;
+            var hp = 0.0;
+            BdaOperatorState bda;
+            if (_bdaOperators.TryGetValue(vesselId, out bda) &&
+                (now - bda.LastSeenUtc).TotalSeconds < 20)
+            {
+                parts = bda.PartCount;
+                hp = bda.Hp;
+            }
+
+            string situation;
+            if (!_vesselSituations.TryGetValue(vesselId, out situation)) situation = "";
+            float throttle;
+            _vesselThrottle.TryGetValue(vesselId, out throttle);
+
+            _blackBox.Add(player, new BlackBoxSample
+            {
+                TimeUtc = now.ToString("o"),
+                Vessel = vesselName,
+                Body = position.BodyName ?? "",
+                Situation = situation,
+                AltitudeM = altitude,
+                SpeedMps = speed,
+                Throttle = throttle,
+                Parts = parts,
+                Hp = hp
+            });
+        }
+
+        private void RegisterDeath(Guid vesselId, string victim, string vesselName, string killer,
+            string weapon, string reason, bool isCrash)
+        {
+            if (string.IsNullOrWhiteSpace(victim)) return;
+
+            var now = DateTime.UtcNow;
+            if (vesselId != Guid.Empty)
+            {
+                DateTime last;
+                if (_recentDeaths.TryGetValue(vesselId, out last) &&
+                    (now - last).TotalSeconds < 10) return;
+                _recentDeaths[vesselId] = now;
+            }
+
+            var cfg = _config;
+            if (!cfg.Fun.Enabled) return;
+
+            if (cfg.Fun.ProfilesEnabled)
+                _pilots.RecordDeath(victim, killer, weapon, vesselName, isCrash);
+
+            if (cfg.Fun.BettingEnabled && !string.IsNullOrWhiteSpace(killer) &&
+                !string.Equals(killer, victim, StringComparison.OrdinalIgnoreCase))
+            {
+                var settled = _pilots.SettleBets(killer);
+                if (settled.Count > 0)
+                {
+                    var summary = string.Join(", ", settled.Select(s => $"{s.Player} +{s.Payout}").ToArray());
+                    FunReply($"押注结算：{killer} 拿下人头，{summary}");
+                }
+            }
+
+            if (cfg.Fun.BlackBoxEnabled)
+                ScheduleBlackBox(cfg, victim, vesselId, vesselName, killer, weapon, reason);
+        }
+
+        private void ScheduleBlackBox(PluginConfig cfg, string victim, Guid vesselId, string vesselName,
+            string killer, string weapon, string reason)
+        {
+            var now = DateTime.UtcNow;
+            DateTime last;
+            if (_lastBlackBoxReportUtc.TryGetValue(victim, out last) &&
+                (now - last).TotalSeconds < cfg.Fun.BlackBoxCooldownSeconds) return;
+            _lastBlackBoxReportUtc[victim] = now;
+
+            var recent = new List<string>();
+            lock (_stateLock)
+            {
+                recent = _combatEvents
+                    .Where(e => string.Equals(e.Target, vesselName, StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(e.Actor, victim, StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(e.Target, victim, StringComparison.OrdinalIgnoreCase))
+                    .Select(e => $"{e.TimeUtc} {e.Type}: {e.Actor ?? "?"} -> {e.Target ?? "?"} {e.Detail}")
+                    .TakeLast(8)
+                    .ToList();
+            }
+
+            var report = _blackBox.Build(victim, vesselId.ToString(), vesselName, killer, weapon, reason, recent);
+            var cts = _cts;
+            if (cts == null) return;
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var snapshot = new ServerSnapshot
+                    {
+                        ServerName = "",
+                        PlayerCount = ServerContext.PlayerCount,
+                        BlackBox = report
+                    };
+                    var decision = await _ai.AskAsync(cfg, snapshot, cts.Token, true, false, false, null, true)
+                        .ConfigureAwait(false);
+                    if (decision.ShouldSend && !string.IsNullOrWhiteSpace(decision.Message))
+                        Emit(cfg, decision.Message);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                catch (Exception e)
+                {
+                    LunaLog.Debug($"{Tag} 黑匣子报告失败: {e.Message}");
+                }
+            });
+        }
+
+        private string ResolveVesselOwner(Guid vesselId)
+        {
+            if (vesselId == Guid.Empty) return null;
+            BdaOperatorState bda;
+            if (_bdaOperators.TryGetValue(vesselId, out bda) &&
+                !string.IsNullOrWhiteSpace(bda.Controller))
+                return bda.Controller;
+
+            string owner;
+            return _vesselOwner.TryGetValue(vesselId, out owner) ? owner : null;
+        }
+
+        private static bool IsCrashReason(string reason)
+        {
+            if (string.IsNullOrWhiteSpace(reason)) return false;
+            var text = reason.ToLowerInvariant();
+            return text.Contains("crash") || text.Contains("ground") || text.Contains("impact") ||
+                   text.Contains("splash") || text.Contains("terrain") || text.Contains("runway") ||
+                   text.Contains("reentry");
         }
 
         private bool TryHandleBuildChat(ClientStructure client, ChatMsgData chat, IClientMessageBase messageData)
@@ -1331,7 +1735,11 @@ namespace LmpAiRelay
             var detail = string.IsNullOrWhiteSpace(reason) ? "被击毁" : reason;
             if (!string.IsNullOrWhiteSpace(weapon)) detail += "（" + weapon + "）";
 
+            var victimOwner = ResolveVesselOwner(vesselId);
+            var isCrash = string.IsNullOrWhiteSpace(actor) && IsCrashReason(reason);
+
             AddCombatEvent("destroyed", actor, vesselName, detail, 0);
+            RegisterDeath(vesselId, victimOwner, vesselName, actor, weapon, reason, isCrash);
 
             if (vesselId != Guid.Empty)
             {
@@ -1721,6 +2129,9 @@ namespace LmpAiRelay
                 var owner = _vesselOwner.TryGetValue(id, out var player) ? player : null;
                 var detail = string.IsNullOrWhiteSpace(reason) ? "飞船消失" : "原因: " + reason;
                 AddCombatEvent("destroyed", owner, name, detail, 0);
+
+                if (IsCrashReason(reason))
+                    RegisterDeath(id, owner, name, null, null, reason, true);
 
                 _combatStates.TryRemove(id, out _);
             }

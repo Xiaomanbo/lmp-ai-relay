@@ -44,20 +44,25 @@ namespace LmpAiRelay
             bool forceSpeak = false,
             bool qaMode = false,
             bool buildMode = false,
-            IReadOnlyList<ChatTurn> history = null)
+            IReadOnlyList<ChatTurn> history = null,
+            bool blackBoxMode = false)
         {
             var url = cfg.ResolveChatCompletionsUrl();
             var apiKey = cfg.ResolveApiKey();
-            var systemPrompt = buildMode
-                ? PromptBuilder.BuildBuildSystemPrompt(cfg)
-                : qaMode
-                    ? PromptBuilder.BuildQaSystemPrompt(cfg)
-                    : PromptBuilder.BuildSystemPrompt(cfg);
-            var userPrompt = buildMode
-                ? PromptBuilder.BuildBuildUserPrompt(snapshot)
-                : qaMode
-                    ? PromptBuilder.BuildQaUserPrompt(snapshot)
-                    : PromptBuilder.BuildUserPrompt(snapshot, forceSpeak);
+            var systemPrompt = blackBoxMode
+                ? PromptBuilder.BuildBlackBoxSystemPrompt(cfg)
+                : buildMode
+                    ? PromptBuilder.BuildBuildSystemPrompt(cfg)
+                    : qaMode
+                        ? PromptBuilder.BuildQaSystemPrompt(cfg)
+                        : PromptBuilder.BuildSystemPrompt(cfg);
+            var userPrompt = blackBoxMode
+                ? PromptBuilder.BuildBlackBoxUserPrompt(snapshot)
+                : buildMode
+                    ? PromptBuilder.BuildBuildUserPrompt(snapshot)
+                    : qaMode
+                        ? PromptBuilder.BuildQaUserPrompt(snapshot)
+                        : PromptBuilder.BuildUserPrompt(snapshot, forceSpeak);
 
             var messages = new List<object>
             {
@@ -318,8 +323,28 @@ namespace LmpAiRelay
             return prompt + LanguageRule + BuildTauntRule(cfg) + BuildPersonalityRule(cfg);
         }
 
-        public static string BuildBuildUserPrompt(ServerSnapshot snapshot)
+        public static string BuildBlackBoxSystemPrompt(PluginConfig cfg)
         {
+            const string prompt =
+                "你是 KSP 多人服务器的事故调查员。你会收到某位玩家飞船坠毁或被击毁前的黑匣子数据：" +
+                "最近遥测、最大/最小高度、极速、部件数变化、击杀者、武器和原因。\n" +
+                "用简短、有画面感的中文写一条事故/击落复盘，像调查报告一样点出最可能的直接原因；" +
+                "如果数据不足，只能说明看到了什么，不要编造原因或武器。\n" +
+                "只输出 JSON：{\"should_send\":true,\"message\":\"复盘\"}。" +
+                "尽量不超过 100 字节（UTF-8），绝对不要超过 128 字节。";
+
+            return prompt + LanguageRule + BuildTauntRule(cfg) + BuildPersonalityRule(cfg);
+        }
+
+        public static string BuildBlackBoxUserPrompt(ServerSnapshot snapshot)
+        {
+            var json = JsonSerializer.Serialize(snapshot.BlackBox, SnapshotJson);
+            return "Black box data (JSON):\n" + json +
+                   "\n\nWrite one short incident report. Distinguish crash from shootdown using killer/reason. " +
+                   "Mention at most one or two decisive telemetry clues.";
+        }
+
+        public static string BuildBuildUserPrompt(ServerSnapshot snapshot)        {
             var json = JsonSerializer.Serialize(snapshot, SnapshotJson);
             return "Build question context (JSON):\n" + json +
                    "\n\nAnswer snapshot.userInput as a KSP construction engineer. " +

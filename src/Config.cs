@@ -41,6 +41,7 @@ namespace LmpAiRelay
         public ContextSettings Context { get; set; } = new ContextSettings();
         public ModCheckSettings ModCheck { get; set; } = new ModCheckSettings();
         public PersonalitySettings Personality { get; set; } = new PersonalitySettings();
+        public FunSettings Fun { get; set; } = new FunSettings();
 
         public static PluginConfig Load(string path)
         {
@@ -85,6 +86,7 @@ namespace LmpAiRelay
             Context = Context ?? new ContextSettings();
             ModCheck = ModCheck ?? new ModCheckSettings();
             Personality = Personality ?? new PersonalitySettings();
+            Fun = Fun ?? new FunSettings();
             Filter.ExcludedVesselTypes = Filter.ExcludedVesselTypes ?? new List<string>();
             ManualTrigger.AllowedPlayers = ManualTrigger.AllowedPlayers ?? new List<string>();
             Ai.ExtraHeaders = Ai.ExtraHeaders ?? new Dictionary<string, string>();
@@ -112,6 +114,13 @@ namespace LmpAiRelay
             if (string.IsNullOrWhiteSpace(ModCheck.ManifestPath))
                 ModCheck.ManifestPath = "Plugins/AiRelay/modlist.json";
             if (string.IsNullOrWhiteSpace(Personality.Name)) Personality.Name = "任务控制";
+            Fun.StartingBalance = Clamp(Fun.StartingBalance, 0, 100000000);
+            Fun.MinBet = Clamp(Fun.MinBet, 1, 1000000);
+            Fun.MaxBet = Clamp(Fun.MaxBet, Fun.MinBet, 100000000);
+            Fun.PayoutMultiplier = Clamp(Fun.PayoutMultiplier, 1, 20);
+            Fun.BetCooldownSeconds = Clamp(Fun.BetCooldownSeconds, 0, 3600);
+            Fun.BlackBoxCooldownSeconds = Clamp(Fun.BlackBoxCooldownSeconds, 0, 3600);
+            if (string.IsNullOrWhiteSpace(Fun.ProfileFile)) Fun.ProfileFile = "profiles.json";
 
             Ai.Temperature = Math.Max(0.0, Math.Min(2.0, Ai.Temperature));
             Ai.MaxTokens = Clamp(Ai.MaxTokens, 32, 4000);
@@ -346,5 +355,28 @@ namespace LmpAiRelay
         /// <summary>自由文本人格设定，例如语气、口头禅、吐槽风格、禁用词。</summary>
         public string Prompt { get; set; } =
             "你说话像一位嘴毒但专业的飞行控制员：短句、冷幽默、偶尔阴阳怪气，但从不人身攻击。";
+    }
+
+    public sealed class FunSettings
+    {
+        public bool Enabled { get; set; } = true;
+        public bool BlackBoxEnabled { get; set; } = true;
+        public bool ProfilesEnabled { get; set; } = true;
+        public bool BettingEnabled { get; set; } = true;
+
+        /// <summary>新玩家初始金币。</summary>
+        public int StartingBalance { get; set; } = 1000;
+        public int MinBet { get; set; } = 10;
+        public int MaxBet { get; set; } = 1000;
+
+        /// <summary>押中后返还 = 下注 * 该倍数（包含本金）。</summary>
+        public int PayoutMultiplier { get; set; } = 2;
+        public int BetCooldownSeconds { get; set; } = 5;
+
+        /// <summary>同一玩家两次黑匣子报告的最小间隔。</summary>
+        public int BlackBoxCooldownSeconds { get; set; } = 25;
+
+        /// <summary>相对 config.json 所在目录，或绝对路径。</summary>
+        public string ProfileFile { get; set; } = "profiles.json";
     }
 }
