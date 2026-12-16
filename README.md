@@ -353,6 +353,25 @@ byte type
 powershell -ExecutionPolicy Bypass -File .\client\build-client.ps1 -KspDir "..\..\Kerbal Space Program"
 ```
 
+#### 机械故障系统（BdaRelay 0.5+）
+
+飞行中每个部件都可能发生机械故障：
+
+- 引擎着火（关闭推力 + 火焰/烟雾/灯光）
+- 燃料泄漏（持续掉燃料 + 烟雾）
+- 液压失效（控制面权限清零）
+- 刹车失灵
+- 电源故障（命令舱/探测器掉电）
+- 降落伞失效
+- 太阳能板失效
+- 反作用轮失效
+- 结构损伤（降低抗冲击）
+
+触发概率与本机 BDA 飞船的 `currentHP/totalHP` 挂钩，每 2 秒检查一次；生命值越低，
+损坏概率越高。普通非 BDA 飞船也会以很低概率发生。
+
+故障是本机效果，不通过服务器同步；BDA 生命值通过本地 `MissileFire` 反射读取。
+
 ### 嘲讽人格
 
 战况解说可以带轻度嘲讽，由 `taunt` 控制：
