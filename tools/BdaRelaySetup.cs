@@ -53,25 +53,41 @@ internal static class BdaRelaySetup
             {
                 found = FindAllKsp();
             }
+
             if (found.Count == 0)
             {
-                Console.WriteLine("没有找到 KSP_x64.exe。");
+                Console.WriteLine("没有找到带 GameData 的 KSP 实例（KSP_x64.exe）。");
                 Pause(noPause);
                 return 1;
             }
 
-            Console.WriteLine("找到 " + found.Count + " 个 KSP：");
-            for (var i = 0; i < found.Count; i++) Console.WriteLine("  " + found[i]);
-
-            var success = 0;
-            for (var i = 0; i < found.Count; i++)
+            if (string.IsNullOrWhiteSpace(forcedTarget))
             {
-                if (InstallTo(found[i])) success++;
+                Console.WriteLine("找到 " + found.Count + " 个带 GameData 的 KSP 实例：");
+                for (var i = 0; i < found.Count; i++) Console.WriteLine("  [" + (i + 1) + "] " + found[i]);
             }
 
-            Console.WriteLine("安装完成：" + success + "/" + found.Count + " 个 KSP。");
+            string selected;
+            if (!string.IsNullOrWhiteSpace(forcedTarget))
+            {
+                selected = found[0];
+            }
+            else
+            {
+                selected = ChooseInstance(found);
+            }
+
+            if (string.IsNullOrWhiteSpace(selected))
+            {
+                Console.WriteLine("已取消安装。");
+                Pause(noPause);
+                return 0;
+            }
+
+            var success = InstallTo(selected);
+            Console.WriteLine(success ? "安装完成。" : "安装失败。");
             Pause(noPause);
-            return success == found.Count ? 0 : 3;
+            return success ? 0 : 3;
         }
         catch (Exception e)
         {
@@ -131,6 +147,11 @@ internal static class BdaRelaySetup
                 var kspDir = Path.GetDirectoryName(full);
                 if (string.IsNullOrEmpty(kspDir)) continue;
                 if (!seen.Add(kspDir)) continue;
+                if (!Directory.Exists(Path.Combine(kspDir, "GameData")))
+                {
+                    Console.WriteLine("  跳过（没有 GameData）: " + kspDir);
+                    continue;
+                }
                 result.Add(kspDir);
                 Console.WriteLine("  找到: " + kspDir);
             }
@@ -161,6 +182,30 @@ internal static class BdaRelaySetup
         catch (Exception)
         {
             // 权限不足/目录被占用时跳过
+        }
+    }
+
+    private static string ChooseInstance(List<string> found)
+    {
+        if (found.Count == 1)
+        {
+            Console.WriteLine("只有 1 个实例，直接安装到: " + found[0]);
+            return found[0];
+        }
+
+        while (true)
+        {
+            Console.Write("请输入要安装的实例编号（0 取消）：");
+            var input = Console.ReadLine();
+            if (input == null) return null;
+            input = input.Trim();
+            if (input == "0") return null;
+
+            int index;
+            if (int.TryParse(input, out index) && index >= 1 && index <= found.Count)
+                return found[index - 1];
+
+            Console.WriteLine("无效编号，请重新输入。");
         }
     }
 

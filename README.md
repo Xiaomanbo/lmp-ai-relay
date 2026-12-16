@@ -390,8 +390,9 @@ powershell -ExecutionPolicy Bypass -File .\tools\build-setup.ps1
 生成 `BdaRelay-Setup-v0.6.0.exe`。双击后它会：
 
 - 检查 KSP_x64 是否正在运行；
-- 扫描所有本地磁盘的 `KSP_x64.exe`；
-- 向每个找到的 KSP 的 `GameData/BdaRelay` 解压客户端文件；
+- 扫描所有本地磁盘的 `KSP_x64.exe`，只保留带 `GameData` 的实例；
+- 找到多个实例时列出编号和完整路径，让你输入编号选择（0 取消）；
+- 只向选中的那个 KSP 的 `GameData/BdaRelay` 解压客户端文件；
 - 覆盖前备份旧 `BdaRelay.dll` 为 `.bak`。
 
 如果 KSP 位于 `Program Files` 等受保护目录，需要右键以管理员身份运行。
