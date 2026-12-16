@@ -8,7 +8,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 
 if (-not $OverlayZip) { $OverlayZip = Join-Path $root "BdaRelay-v0.6.0.zip" }
-if (-not $OutFile) { $OutFile = Join-Path $root "LMP-Modpack-Setup-v17.exe" }
+if (-not $OutFile) { $OutFile = Join-Path $root "LMP-Modpack-Setup-v17b.exe" }
 if (-not $PayloadZip) {
     $PayloadZip = Join-Path $root "build\LMP-pack-v17-trimmed.zip"
 }
@@ -73,3 +73,4 @@ finally {
 
 Write-Host "已生成完整包自解压安装器: $OutFile"
 Get-Item $OutFile | Select-Object FullName, Length, LastWriteTime
+
