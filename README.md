@@ -426,7 +426,7 @@ LMP-Modpack-Online-Setup-v17e.exe
 
 - 体积只有几十 KB
 - 从这台服务器的 Caddy 地址下载：
-  `https://xiaomanbolmp.seven-cloud.cn/file/LMP-pack-v17-trimmed.zip`
+  `http://xiaomanbolmp.seven-cloud.cn/file/LMP-pack-v17-trimmed.zip`
 - 下载和解压都有控制台进度条
 - 同样支持实例选择、管理员权限检查、写入预检、清理 MM 缓存、移除 BahaTurret
 - 需要客户端能访问上述 HTTPS 地址
@@ -436,6 +436,8 @@ LMP-Modpack-Online-Setup-v17e.exe
 ```text
 C:\LMP SERVER PACK\PACKS\LMP-pack-v17-trimmed.zip
 ```
+
+这台服务器的 Caddy 为 `/file/*` 提供了 HTTP 直连（其他路径仍跳 HTTPS），避免部分 Windows/.NET 客户端与 Caddy ECDSA 证书的 Schannel 兼容问题。
 
 ### 嘲讽人格
 

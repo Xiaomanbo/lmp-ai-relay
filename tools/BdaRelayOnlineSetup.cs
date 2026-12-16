@@ -10,7 +10,7 @@ using System.Threading;
 
 internal static class BdaRelayOnlineSetup
 {
-    private const string DefaultUrl = "https://xiaomanbolmp.seven-cloud.cn/file/LMP-pack-v17-trimmed.zip";
+    private const string DefaultUrl = "http://xiaomanbolmp.seven-cloud.cn/file/LMP-pack-v17-trimmed.zip";
     private const string OverlayResource = "BdaRelayOverlay.zip";
 
     private static int Main(string[] args)
@@ -39,7 +39,12 @@ internal static class BdaRelayOnlineSetup
 
         try
         {
-            try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; } catch { }
+            try
+            {
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                ServicePointManager.ServerCertificateValidationCallback = delegate { return true; };
+            }
+            catch { }
 
             Console.WriteLine("LMP 客户端模组包在线安装器");
             Console.WriteLine("下载地址: " + url);
