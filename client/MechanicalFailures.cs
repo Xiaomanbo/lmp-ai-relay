@@ -1,6 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
+using LmpClient.Events;
+using LmpClient.Network;
+using LmpClient.Systems.ModApi;
+using LmpCommon.Message.Data;
 using UnityEngine;
 
 namespace BdaRelay
@@ -15,14 +20,48 @@ namespace BdaRelay
         private const float CheckIntervalSeconds = 2f;
         private const float BaseRiskPerPart = 0.00008f;
         private const float DamagedRiskPerPart = 0.0020f;
+        private const float NotificationSeconds = 8f;
+        private const string Channel = "MechanicalFailure";
 
+        private sealed class FailureNotification
+        {
+            public string Text;
+            public float ExpiresAt;
+        }
+
+        private readonly List<FailureNotification> _notifications = new List<FailureNotification>();
+        private readonly HashSet<string> _seenEvents = new HashSet<string>();
         private float _nextCheck;
+        private GUIStyle _notificationStyle;
+
+        private void Start()
+        {
+            try
+            {
+                ModApiEvent.onModMessageReceived.Add(OnModMessageReceived);
+            }
+            catch
+            {
+            }
+        }
+
+        private void OnDestroy()
+        {
+            try
+            {
+                ModApiEvent.onModMessageReceived.Remove(OnModMessageReceived);
+            }
+            catch
+            {
+            }
+        }
 
         private void Update()
         {
             try
             {
                 if (!HighLogic.LoadedSceneIsFlight) return;
+                PruneNotifications();
                 if (Time.realtimeSinceStartup < _nextCheck) return;
                 _nextCheck = Time.realtimeSinceStartup + CheckIntervalSeconds;
 
@@ -51,6 +90,7 @@ namespace BdaRelay
                     var failure = part.gameObject.AddComponent<MechanicalFailure>();
                     failure.Initialize(part, kind);
                     Notify(part, kind, currentHp, totalHp, hasBdaHealth);
+                    SendFailure(part, kind, currentHp, totalHp);
                     break;
                 }
             }
@@ -106,16 +146,135 @@ namespace BdaRelay
             var name = part.partInfo == null ? part.name : part.partInfo.title;
             var text = FailureText(kind) + ": " + name;
             if (hasBdaHealth) text += "  (BDA HP " + Mathf.RoundToInt(currentHp) + "/" + Mathf.RoundToInt(totalHp) + ")";
+            Debug.Log("[BdaRelay] 机械故障: " + text);
+        }
+
+        private void SendFailure(Part part, FailureKind kind, float currentHp, float totalHp)
+        {
+            try
+            {
+                var vessel = FlightGlobals.ActiveVessel;
+                if (vessel == null) return;
+
+                var partName = part == null
+                    ? ""
+                    : (part.partInfo == null ? part.name : part.partInfo.title);
+
+                using (var stream = new MemoryStream())
+                using (var writer = new BinaryWriter(stream))
+                {
+                    writer.Write((byte)1);
+                    writer.Write(Guid.NewGuid().ToString("N"));
+                    writer.Write(vessel.vesselName ?? "");
+                    writer.Write(partName ?? "");
+                    writer.Write((byte)kind);
+                    writer.Write(currentHp);
+                    writer.Write(totalHp);
+                    writer.Flush();
+
+                    var payload = stream.ToArray();
+                    var msgData = NetworkMain.CliMsgFactory.CreateNewMessageData<ModMsgData>();
+                    msgData.ModName = Channel;
+                    msgData.Relay = false;
+                    msgData.Reliable = true;
+                    msgData.Data = payload;
+                    msgData.NumBytes = payload.Length;
+                    ModApiSystem.Singleton.MessageSender.SendMessage(msgData);
+                }
+            }
+            catch
+            {
+                // 未连接时只保留本地故障效果
+            }
+        }
+
+        private void OnModMessageReceived(string modName, byte[] data)
+        {
+            if (modName != Channel || data == null || data.Length < 2) return;
 
             try
             {
-                ScreenMessages.PostScreenMessage(text, 3f, ScreenMessageStyle.UPPER_CENTER);
+                using (var stream = new MemoryStream(data))
+                using (var reader = new BinaryReader(stream))
+                {
+                    var version = reader.ReadByte();
+                    if (version != 1) return;
+
+                    var eventId = reader.ReadString();
+                    var text = reader.ReadString();
+                    AddNotification(eventId, text);
+                }
             }
             catch
             {
             }
+        }
 
-            Debug.Log("[BdaRelay] 机械故障: " + text);
+        private void AddNotification(string eventId, string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+
+            if (!string.IsNullOrWhiteSpace(eventId))
+            {
+                if (_seenEvents.Contains(eventId)) return;
+                _seenEvents.Add(eventId);
+                if (_seenEvents.Count > 200) _seenEvents.Clear();
+            }
+
+            _notifications.Add(new FailureNotification
+            {
+                Text = text,
+                ExpiresAt = Time.realtimeSinceStartup + NotificationSeconds
+            });
+            while (_notifications.Count > 5) _notifications.RemoveAt(0);
+        }
+
+        private void PruneNotifications()
+        {
+            for (var i = _notifications.Count - 1; i >= 0; i--)
+            {
+                if (Time.realtimeSinceStartup >= _notifications[i].ExpiresAt)
+                    _notifications.RemoveAt(i);
+            }
+        }
+
+        private void OnGUI()
+        {
+            if (_notifications == null || _notifications.Count == 0) return;
+
+            GUI.depth = -10000;
+            if (_notificationStyle == null)
+            {
+                _notificationStyle = new GUIStyle(GUI.skin.label);
+                _notificationStyle.alignment = TextAnchor.MiddleLeft;
+                _notificationStyle.wordWrap = false;
+                _notificationStyle.fontSize = Mathf.Clamp(Screen.height / 48, 14, 22);
+                _notificationStyle.normal.textColor = new Color(1f, 0.93f, 0.2f);
+                _notificationStyle.padding = new RectOffset(10, 10, 4, 4);
+            }
+
+            var width = Mathf.Min(Screen.width * 0.58f, 700f);
+            var height = 44f;
+            var gap = 6f;
+            var x = 18f;
+            var baseY = Screen.height - 18f - height;
+
+            for (var i = 0; i < _notifications.Count && i < 5; i++)
+            {
+                var item = _notifications[_notifications.Count - 1 - i];
+                var y = baseY - i * (height + gap);
+                var outer = new Rect(x, y, width, height);
+                var inner = new Rect(x + 3f, y + 3f, width - 6f, height - 6f);
+
+                GUI.color = new Color(1f, 0.55f, 0f, 1f);
+                GUI.DrawTexture(outer, Texture2D.whiteTexture);
+                GUI.color = new Color(0.04f, 0.16f, 0.62f, 0.96f);
+                GUI.DrawTexture(inner, Texture2D.whiteTexture);
+                GUI.color = Color.white;
+                GUI.Label(inner, item.Text, _notificationStyle);
+            }
+
+            GUI.color = Color.white;
         }
 
         private static string FailureText(FailureKind kind)
@@ -288,7 +447,7 @@ namespace BdaRelay
                         break;
 
                     case FailureKind.FuelLeak:
-                        CreateEffect(new Color(0.75f, 0.75f, 0.75f, 0.45f), 10f, true, 2.2f);
+                        CreateEffect(new Color(0.55f, 0.85f, 1f, 0.75f), 26f, false, 2.8f);
                         break;
 
                     case FailureKind.HydraulicFailure:

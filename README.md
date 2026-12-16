@@ -353,7 +353,7 @@ byte type
 powershell -ExecutionPolicy Bypass -File .\client\build-client.ps1 -KspDir "..\..\Kerbal Space Program"
 ```
 
-#### 机械故障系统（BdaRelay 0.5+）
+#### 机械故障系统（BdaRelay 0.6+）
 
 飞行中每个部件都可能发生机械故障：
 
@@ -370,7 +370,14 @@ powershell -ExecutionPolicy Bypass -File .\client\build-client.ps1 -KspDir "..\.
 触发概率与本机 BDA 飞船的 `currentHP/totalHP` 挂钩，每 2 秒检查一次；生命值越低，
 损坏概率越高。普通非 BDA 飞船也会以很低概率发生。
 
-故障是本机效果，不通过服务器同步；BDA 生命值通过本地 `MissileFire` 反射读取。
+故障发生时客户端通过 `MechanicalFailure` 通道发给服务端，服务端核实发送者后广播给所有客户端。
+屏幕左下角会显示通知框：橙色边框、蓝色底、黄色字，内容为：
+
+```
+玩家名 的 飞船名 出现了故障 故障名
+```
+
+BDA 生命值通过本地 `MissileFire` 反射读取。
 
 ### 嘲讽人格
 

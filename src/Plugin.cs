@@ -149,7 +149,9 @@ namespace LmpAiRelay
                     LmpModInterface.RegisterModHandler("EditorVAB", OnEditorMessage);
                     LmpModInterface.UnregisterModHandler("ModCheck");
                     LmpModInterface.RegisterModHandler("ModCheck", OnModCheckMessage);
-                    LunaLog.Info($"{Tag} 已注册 BDACombat / EditorVAB / ModCheck 客户端消息通道");
+                    LmpModInterface.UnregisterModHandler("MechanicalFailure");
+                    LmpModInterface.RegisterModHandler("MechanicalFailure", OnMechanicalFailureMessage);
+                    LunaLog.Info($"{Tag} 已注册 BDACombat / EditorVAB / ModCheck / MechanicalFailure 客户端消息通道");
                 }
                 catch (Exception e)
                 {
@@ -189,6 +191,7 @@ namespace LmpAiRelay
                 LmpModInterface.UnregisterModHandler("BDACombat");
                 LmpModInterface.UnregisterModHandler("EditorVAB");
                 LmpModInterface.UnregisterModHandler("ModCheck");
+                LmpModInterface.UnregisterModHandler("MechanicalFailure");
                 UnregisterConsoleCommand();
                 _pilots.Save();
                 _cts?.Cancel();
@@ -2065,6 +2068,87 @@ namespace LmpAiRelay
             catch (Exception e)
             {
                 LunaLog.Error($"{Tag} 回复模组校验失败: {e}");
+            }
+        }
+
+        private void OnMechanicalFailureMessage(ClientStructure client, byte[] data, int numBytes)
+        {
+            try
+            {
+                if (data == null || numBytes < 2) return;
+
+                string eventId;
+                string vesselName;
+                string partName;
+                byte kind;
+                float currentHp;
+                float totalHp;
+
+                using (var stream = new MemoryStream(data, 0, Math.Min(numBytes, data.Length)))
+                using (var reader = new BinaryReader(stream, Encoding.UTF8))
+                {
+                    var version = reader.ReadByte();
+                    if (version != 1) return;
+
+                    eventId = reader.ReadString();
+                    vesselName = reader.ReadString();
+                    partName = reader.ReadString();
+                    kind = reader.ReadByte();
+                    currentHp = reader.ReadSingle();
+                    totalHp = reader.ReadSingle();
+                }
+
+                if (string.IsNullOrWhiteSpace(eventId)) eventId = Guid.NewGuid().ToString("N");
+                if (string.IsNullOrWhiteSpace(vesselName)) vesselName = "未知飞船";
+                if (vesselName.Length > 64) vesselName = vesselName.Substring(0, 64);
+
+                var player = client == null || string.IsNullOrWhiteSpace(client.PlayerName)
+                    ? "未知玩家"
+                    : client.PlayerName;
+                var fault = FailureKindName(kind);
+                var text = player + " 的 " + vesselName + " 出现了故障 " + fault;
+
+                byte[] payload;
+                using (var stream = new MemoryStream())
+                using (var writer = new BinaryWriter(stream, Encoding.UTF8))
+                {
+                    writer.Write((byte)1);
+                    writer.Write(eventId);
+                    writer.Write(text);
+                    writer.Flush();
+                    payload = stream.ToArray();
+                }
+
+                var reply = ServerContext.ServerMessageFactory.CreateNewMessageData<ModMsgData>();
+                reply.ModName = "MechanicalFailure";
+                reply.Relay = false;
+                reply.Reliable = true;
+                reply.Data = payload;
+                reply.NumBytes = payload.Length;
+                MessageQueuer.SendToAllClients<ModSrvMsg>(reply);
+
+                LunaLog.Info($"{Tag} 机械故障广播: {text}");
+            }
+            catch (Exception e)
+            {
+                LunaLog.Debug($"{Tag} 解析机械故障消息失败: {e.Message}");
+            }
+        }
+
+        private static string FailureKindName(byte kind)
+        {
+            switch (kind)
+            {
+                case 0: return "引擎着火";
+                case 1: return "燃料泄漏";
+                case 2: return "液压失效";
+                case 3: return "刹车失灵";
+                case 4: return "电源故障";
+                case 5: return "降落伞失效";
+                case 6: return "太阳能板失效";
+                case 7: return "反作用轮失效";
+                case 8: return "结构损伤";
+                default: return "机械故障";
             }
         }
 
