@@ -210,6 +210,7 @@ internal static class BdaRelaySetup
             }
 
             MoveExtraMods(kspDir, gameData);
+            RemoveObsoleteFiles(gameData);
             ClearModuleManagerCaches(gameData);
             Console.WriteLine("  已清除 ModuleManager 缓存，首次启动会重新生成（可能几分钟，请不要强退）。");
             Console.WriteLine("  安装路径: " + Path.Combine(gameData, "BdaRelay"));
@@ -317,6 +318,23 @@ internal static class BdaRelaySetup
         catch (Exception e)
         {
             throw new IOException("GameData 没有写入权限，请右键以管理员身份运行安装器。(" + e.Message + ")");
+        }
+    }
+
+    private static void RemoveObsoleteFiles(string gameData)
+    {
+        try
+        {
+            var old = Path.Combine(gameData, "BDArmory", "Plugins", "BahaTurret.dll");
+            if (File.Exists(old))
+            {
+                File.Delete(old);
+                Console.WriteLine("  已移除遗留的 BDArmory/Plugins/BahaTurret.dll（旧版 KSPUtil 依赖）。");
+            }
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("  移除 BahaTurret.dll 失败：" + e.Message);
         }
     }
 
