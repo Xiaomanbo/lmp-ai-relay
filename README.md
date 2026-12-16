@@ -379,21 +379,34 @@ powershell -ExecutionPolicy Bypass -File .\client\build-client.ps1 -KspDir "..\.
 
 BDA 生命值通过本地 `MissileFire` 反射读取。
 
-#### 自解压安装器
+#### 完整客户端包自解压安装器
 
-客户端可以用一个自解压 EXE 安装：
+完整的离线客户端模组包安装器：
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\build-setup.ps1
+```text
+LMP-Modpack-Setup-v17.exe
 ```
 
-生成 `BdaRelay-Setup-v0.6.0.exe`。双击后它会：
+它内嵌完整客户端模组包（不含原版 `Squad/SquadExpansion` 与空的 `Custom`，这三项安装时保留目标 KSP 里的原版）和最新的 `BdaRelay 0.6.0`。双击后：
 
 - 检查 KSP_x64 是否正在运行；
 - 扫描所有本地磁盘的 `KSP_x64.exe`，只保留带 `GameData` 的实例；
 - 找到多个实例时列出编号和完整路径，让你输入编号选择（0 取消）；
-- 只向选中的那个 KSP 的 `GameData/BdaRelay` 解压客户端文件；
-- 覆盖前备份旧 `BdaRelay.dll` 为 `.bak`。
+- 确认后替换所选实例 `GameData` 中包内的模组目录；
+- 未包含在包内的额外模组移动到 `GameData_Installer_Removed_*` 备份目录；
+- 保留目标 KSP 的 `Squad`、`SquadExpansion`、`Custom`；
+- 解压后叠加 `BdaRelay 0.6.0`。
+
+不联网，所有文件都在 EXE 内。Windows 单个 PE 文件有 4GB 限制，所以原版 `Squad/SquadExpansion` 不重复打包。
+
+重新打包（需要先准备裁剪掉原版目录的包）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\build-setup.ps1 `
+  -PayloadZip ".\build\LMP-pack-v17-trimmed.zip" `
+  -OverlayZip ".\BdaRelay-v0.6.0.zip" `
+  -OutFile ".\LMP-Modpack-Setup-v17.exe"
+```
 
 如果 KSP 位于 `Program Files` 等受保护目录，需要右键以管理员身份运行。
 
