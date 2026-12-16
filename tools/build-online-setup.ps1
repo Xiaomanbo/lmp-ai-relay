@@ -6,8 +6,8 @@
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 
-if (-not $OverlayZip) { $OverlayZip = Join-Path $root "BdaRelay-v0.6.1.zip" }
-if (-not $OutFile) { $OutFile = Join-Path $root "LMP-Modpack-Online-Setup-v17e.exe" }
+if (-not $OverlayZip) { $OverlayZip = Join-Path $root "build\BdaRelay-core-0.6.2.zip" }
+if (-not $OutFile) { $OutFile = Join-Path $root "BdaRelayUpdater.exe" }
 
 $OverlayZip = (Resolve-Path -LiteralPath $OverlayZip).Path
 if (-not (Test-Path $OverlayZip)) { throw "找不到 BdaRelay 叠加包：$OverlayZip" }

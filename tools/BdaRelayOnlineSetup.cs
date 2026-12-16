@@ -20,6 +20,8 @@ internal static class BdaRelayOnlineSetup
         var noPause = false;
         var yes = false;
         var checkOnly = false;
+        var waitExit = false;
+        var restart = false;
         var url = DefaultUrl;
         string forcedTarget = null;
         string tempDir = null;
@@ -29,6 +31,8 @@ internal static class BdaRelayOnlineSetup
             if (string.Equals(args[i], "--no-pause", StringComparison.OrdinalIgnoreCase)) noPause = true;
             else if (string.Equals(args[i], "--yes", StringComparison.OrdinalIgnoreCase)) yes = true;
             else if (string.Equals(args[i], "--check", StringComparison.OrdinalIgnoreCase)) checkOnly = true;
+            else if (string.Equals(args[i], "--wait-exit", StringComparison.OrdinalIgnoreCase)) waitExit = true;
+            else if (string.Equals(args[i], "--restart", StringComparison.OrdinalIgnoreCase)) restart = true;
             else if (args[i].StartsWith("--url=", StringComparison.OrdinalIgnoreCase))
                 url = args[i].Substring("--url=".Length).Trim('"');
             else if (args[i].StartsWith("--target=", StringComparison.OrdinalIgnoreCase))
@@ -53,10 +57,24 @@ internal static class BdaRelayOnlineSetup
                 return CheckUrl(url);
 
             Console.WriteLine("正在检查 KSP 是否运行...");
-            if (Process.GetProcessesByName("KSP_x64").Length > 0)
+            var kspRunning = Process.GetProcessesByName("KSP_x64").Length > 0;
+            if (kspRunning && !waitExit)
             {
                 Console.WriteLine("检测到 KSP_x64.exe 正在运行，请先关闭游戏再安装。");
                 return 2;
+            }
+            if (kspRunning && waitExit)
+            {
+                Console.WriteLine("等待 KSP 退出...");
+                var deadline = DateTime.UtcNow.AddSeconds(120);
+                while (Process.GetProcessesByName("KSP_x64").Length > 0 && DateTime.UtcNow < deadline)
+                    Thread.Sleep(500);
+                if (Process.GetProcessesByName("KSP_x64").Length > 0)
+                {
+                    Console.WriteLine("等待 KSP 退出超时。");
+                    Pause(noPause);
+                    return 2;
+                }
             }
 
             Console.WriteLine("正在搜索所有本地磁盘的 KSP_x64.exe...");
@@ -117,6 +135,20 @@ internal static class BdaRelayOnlineSetup
                 var ok = InstallFullPack(selected, tempZip);
                 Console.WriteLine(ok ? "安装完成。" : "安装失败。");
                 Console.WriteLine("注意：GameData 根目录的旧压缩包不会自动删除。");
+                if (ok && restart)
+                {
+                    var kspExe = Path.Combine(selected, "KSP_x64.exe");
+                    if (File.Exists(kspExe))
+                    {
+                        Console.WriteLine("正在重启 KSP...");
+                        Process.Start(new ProcessStartInfo
+                        {
+                            FileName = kspExe,
+                            WorkingDirectory = selected,
+                            UseShellExecute = true
+                        });
+                    }
+                }
                 Pause(noPause);
                 return ok ? 0 : 3;
             }
@@ -211,6 +243,8 @@ internal static class BdaRelayOnlineSetup
                 foreach (var dir in packageDirs)
                 {
                     var target = Path.Combine(gameData, dir);
+                    if (string.Equals(dir, "BdaRelay", StringComparison.OrdinalIgnoreCase))
+                        continue;
                     if (Directory.Exists(target))
                     {
                         Console.WriteLine("  替换 " + dir);
@@ -230,9 +264,11 @@ internal static class BdaRelayOnlineSetup
                 using (var overlayArchive = new ZipArchive(overlay, ZipArchiveMode.Read))
                 {
                     var overlayCount = ExtractArchive(overlayArchive, kspDir, null, 0);
-                    Console.WriteLine("  已叠加 BdaRelay 0.6.1：" + overlayCount + " 个文件。");
+                    Console.WriteLine("  已叠加 BdaRelay 0.6.2：" + overlayCount + " 个文件。");
                 }
             }
+
+            EnsureUpdaterCopied(kspDir, gameData);
 
             MoveExtraMods(kspDir, gameData, zipPath);
             RemoveObsoleteFiles(gameData);
@@ -345,6 +381,26 @@ internal static class BdaRelayOnlineSetup
             {
                 Console.WriteLine("  无法移动额外模组 " + name + "：" + e.Message);
             }
+        }
+    }
+
+    private static void EnsureUpdaterCopied(string kspDir, string gameData)
+    {
+        try
+        {
+            var self = Assembly.GetExecutingAssembly().Location;
+            var dest = Path.Combine(gameData, "BdaRelay", "BdaRelayUpdater.exe");
+            if (string.IsNullOrWhiteSpace(self) || !File.Exists(self)) return;
+            if (string.Equals(Path.GetFullPath(self), Path.GetFullPath(dest), StringComparison.OrdinalIgnoreCase))
+                return;
+
+            Directory.CreateDirectory(Path.GetDirectoryName(dest));
+            File.Copy(self, dest, true);
+            Console.WriteLine("  已安装自动更新器: " + dest);
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("  安装自动更新器失败：" + e.Message);
         }
     }
 

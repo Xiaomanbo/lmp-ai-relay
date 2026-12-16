@@ -120,12 +120,54 @@ namespace BdaRelay
         {
             if (_done) return;
 
+            if (TryLaunchUpdater())
+            {
+                _done = true;
+                Debug.LogWarning("[BdaRelay] 模组校验失败，已启动自动更新器并退出 KSP。");
+                Application.Quit();
+                return;
+            }
+
             _done = true;
             _failed = true;
             _message = message;
             _quitAt = Time.realtimeSinceStartup + QuitDelaySeconds;
             DontDestroyOnLoad(gameObject);
             Debug.LogWarning("[BdaRelay] 模组校验失败: " + message);
+        }
+
+        private static bool TryLaunchUpdater()
+        {
+            try
+            {
+                var dllPath = Assembly.GetExecutingAssembly().Location;
+                var pluginDir = Path.GetDirectoryName(dllPath);
+                if (string.IsNullOrEmpty(pluginDir)) return false;
+
+                var gameData = Directory.GetParent(pluginDir);
+                if (gameData == null || gameData.Parent == null) return false;
+
+                var kspRoot = gameData.Parent.FullName;
+                var updater = Path.Combine(pluginDir, "BdaRelayUpdater.exe");
+                if (!File.Exists(updater)) return false;
+
+                var args = "--target=\"" + kspRoot.TrimEnd('\\') + "\" --yes --restart --wait-exit --no-pause";
+                var info = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = updater,
+                    Arguments = args,
+                    WorkingDirectory = kspRoot,
+                    UseShellExecute = true,
+                    Verb = "runas"
+                };
+                System.Diagnostics.Process.Start(info);
+                return true;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[BdaRelay] 启动自动更新器失败: " + e.Message);
+                return false;
+            }
         }
 
         private void OnGUI()
