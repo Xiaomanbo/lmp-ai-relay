@@ -3,14 +3,18 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Net;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using System.Web.Script.Serialization;
 
 internal static class BdaRelayOnlineSetup
 {
     private const string DefaultUrl = "http://xiaomanbolmp.seven-cloud.cn/file/LMP-pack-v17-trimmed.zip";
+    private const string DefaultManifestUrl = "http://xiaomanbolmp.seven-cloud.cn/file/LMP-pack-manifest.json";
     private const string OverlayResource = "BdaRelayOverlay.zip";
 
     private static int Main(string[] args)
@@ -23,6 +27,7 @@ internal static class BdaRelayOnlineSetup
         var waitExit = false;
         var restart = false;
         var url = DefaultUrl;
+        var manifestUrl = DefaultManifestUrl;
         string forcedTarget = null;
         string tempDir = null;
 
@@ -35,6 +40,8 @@ internal static class BdaRelayOnlineSetup
             else if (string.Equals(args[i], "--restart", StringComparison.OrdinalIgnoreCase)) restart = true;
             else if (args[i].StartsWith("--url=", StringComparison.OrdinalIgnoreCase))
                 url = args[i].Substring("--url=".Length).Trim('"');
+            else if (args[i].StartsWith("--manifest=", StringComparison.OrdinalIgnoreCase))
+                manifestUrl = args[i].Substring("--manifest=".Length).Trim('"');
             else if (args[i].StartsWith("--target=", StringComparison.OrdinalIgnoreCase))
                 forcedTarget = args[i].Substring("--target=".Length).Trim('"');
             else if (args[i].StartsWith("--temp=", StringComparison.OrdinalIgnoreCase))
@@ -51,10 +58,11 @@ internal static class BdaRelayOnlineSetup
             catch { }
 
             Console.WriteLine("LMP 客户端模组包在线安装器");
-            Console.WriteLine("下载地址: " + url);
+            Console.WriteLine("完整包地址: " + url);
+            Console.WriteLine("文件清单地址: " + manifestUrl);
 
             if (checkOnly)
-                return CheckUrl(url);
+                return CheckManifest(manifestUrl, url);
 
             Console.WriteLine("正在检查 KSP 是否运行...");
             var kspRunning = Process.GetProcessesByName("KSP_x64").Length > 0;
@@ -125,6 +133,29 @@ internal static class BdaRelayOnlineSetup
                 }
             }
 
+            Console.WriteLine("获取文件清单...");
+            var manifest = TryLoadManifest(manifestUrl);
+            if (manifest != null && manifest.files != null && manifest.files.Count > 0)
+            {
+                Console.WriteLine("清单文件: " + manifest.files.Count + "，比对本地 GameData...");
+                long missingBytes;
+                var missing = FindMissing(selected, manifest, out missingBytes);
+                Console.WriteLine("本地缺失/变化: " + missing.Count + " 个文件，" +
+                                  FormatBytes(missingBytes));
+
+                if (missing.Count <= manifest.files.Count * 3 / 5)
+                {
+                    var ok = InstallIncremental(selected, manifest, missing);
+                    return Finish(selected, ok, restart, noPause);
+                }
+
+                Console.WriteLine("缺少文件超过一半，改用完整包下载。");
+            }
+            else
+            {
+                Console.WriteLine("无法获取文件清单，回退到完整包下载。");
+            }
+
             var tempDirectory = string.IsNullOrWhiteSpace(tempDir) ? Path.GetTempPath() : Path.GetFullPath(tempDir);
             var tempZip = Path.Combine(tempDirectory, "LMP-Modpack-v17-" + Guid.NewGuid().ToString("N") + ".zip");
             try
@@ -133,24 +164,7 @@ internal static class BdaRelayOnlineSetup
                 Download(url, tempZip);
                 Console.WriteLine("下载完成，开始解压...");
                 var ok = InstallFullPack(selected, tempZip);
-                Console.WriteLine(ok ? "安装完成。" : "安装失败。");
-                Console.WriteLine("注意：GameData 根目录的旧压缩包不会自动删除。");
-                if (ok && restart)
-                {
-                    var kspExe = Path.Combine(selected, "KSP_x64.exe");
-                    if (File.Exists(kspExe))
-                    {
-                        Console.WriteLine("正在重启 KSP...");
-                        Process.Start(new ProcessStartInfo
-                        {
-                            FileName = kspExe,
-                            WorkingDirectory = selected,
-                            UseShellExecute = true
-                        });
-                    }
-                }
-                Pause(noPause);
-                return ok ? 0 : 3;
+                return Finish(selected, ok, restart, noPause);
             }
             finally
             {
@@ -434,6 +448,263 @@ internal static class BdaRelayOnlineSetup
         }
     }
 
+    private static PackManifest TryLoadManifest(string url)
+    {
+        try
+        {
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.Method = "GET";
+            req.Timeout = 30000;
+            req.UserAgent = "LMP-Modpack-Setup";
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            using (var reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+            {
+                var json = reader.ReadToEnd();
+                var serializer = new JavaScriptSerializer();
+                serializer.MaxJsonLength = int.MaxValue;
+                return serializer.Deserialize<PackManifest>(json);
+            }
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("读取文件清单失败: " + e.Message);
+            return null;
+        }
+    }
+
+    private static int CheckManifest(string manifestUrl, string fullUrl)
+    {
+        var manifest = TryLoadManifest(manifestUrl);
+        if (manifest == null || manifest.files == null)
+            return 1;
+        Console.WriteLine("清单文件数: " + manifest.files.Count);
+        Console.WriteLine("文件基地址: " + manifest.baseUrl);
+        return CheckUrl(fullUrl);
+    }
+
+    private static List<PackFile> FindMissing(string kspDir, PackManifest manifest, out long missingBytes)
+    {
+        missingBytes = 0;
+        var result = new List<PackFile>();
+        var gameData = Path.Combine(kspDir, "GameData");
+
+        foreach (var file in manifest.files)
+        {
+            if (file == null || string.IsNullOrWhiteSpace(file.path)) continue;
+            var local = Path.Combine(gameData, file.path.Replace('/', Path.DirectorySeparatorChar));
+            var ok = false;
+            try
+            {
+                var info = new FileInfo(local);
+                if (info.Exists && info.Length == file.size)
+                    ok = string.Equals(HashFile(local), file.sha256, StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+            }
+
+            if (!ok)
+            {
+                result.Add(file);
+                missingBytes += Math.Max(0, file.size);
+            }
+        }
+
+        return result;
+    }
+
+    private static bool InstallIncremental(string kspDir, PackManifest manifest, List<PackFile> missing)
+    {
+        try
+        {
+            var gameData = Path.Combine(kspDir, "GameData");
+            Directory.CreateDirectory(gameData);
+            EnsureWriteAccess(gameData);
+
+            CleanupIncremental(kspDir, gameData, manifest);
+
+            var total = missing.Sum(f => Math.Max(0, f.size));
+            long done = 0;
+            var downloaded = 0;
+            var self = Path.GetFullPath(Assembly.GetExecutingAssembly().Location);
+
+            foreach (var file in missing)
+            {
+                var local = Path.Combine(gameData, file.path.Replace('/', Path.DirectorySeparatorChar));
+                if (string.Equals(Path.GetFullPath(local), self, StringComparison.OrdinalIgnoreCase))
+                {
+                    Console.WriteLine("  跳过正在运行的更新器自身: " + file.path);
+                    continue;
+                }
+
+                var dir = Path.GetDirectoryName(local);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+                var temp = local + ".bda_tmp_" + Guid.NewGuid().ToString("N");
+                try
+                {
+                    DownloadTo(manifest.baseUrl.TrimEnd('/') + "/" + EncodePath(file.path), temp,
+                        delegate(long readBytes)
+                        {
+                            done += readBytes;
+                            DrawProgress("下载", done, total);
+                        });
+
+                    var actual = HashFile(temp);
+                    if (!string.Equals(actual, file.sha256, StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("文件校验失败: " + file.path);
+
+                    if (File.Exists(local)) File.Delete(local);
+                    File.Move(temp, local);
+                    downloaded++;
+                }
+                finally
+                {
+                    try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+                }
+            }
+
+            if (total > 0)
+            {
+                DrawProgress("下载", total, total);
+                Console.WriteLine();
+            }
+
+            RemoveObsoleteFiles(gameData);
+            ClearModuleManagerCaches(gameData);
+            Console.WriteLine("  增量更新完成：下载 " + downloaded + " 个文件，共 " + FormatBytes(total) + "。");
+            Console.WriteLine("  已清除 ModuleManager 缓存，首次启动会重新生成（可能几分钟，请不要强退）。");
+            return true;
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("  增量更新失败：" + e.Message);
+            return false;
+        }
+    }
+
+    private static void DownloadTo(string url, string dest, Action<long> onProgress)
+    {
+        var req = (HttpWebRequest)WebRequest.Create(url);
+        req.Method = "GET";
+        req.Timeout = 30000;
+        req.ReadWriteTimeout = 600000;
+        req.UserAgent = "LMP-Modpack-Setup";
+
+        using (var resp = (HttpWebResponse)req.GetResponse())
+        using (var input = resp.GetResponseStream())
+        using (var output = File.Create(dest))
+        {
+            if (input == null) throw new IOException("服务器没有返回文件: " + url);
+            var buffer = new byte[1024 * 1024];
+            int read;
+            while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                output.Write(buffer, 0, read);
+                if (onProgress != null) onProgress(read);
+            }
+        }
+    }
+
+    private static void CleanupIncremental(string kspDir, string gameData, PackManifest manifest)
+    {
+        var paths = new HashSet<string>(
+            manifest.files.Where(f => f != null && !string.IsNullOrWhiteSpace(f.path))
+                .Select(f => f.path.Replace('\\', '/')),
+            StringComparer.OrdinalIgnoreCase);
+
+        var topDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in paths)
+        {
+            var slash = p.IndexOf('/');
+            if (slash > 0) topDirs.Add(p.Substring(0, slash));
+        }
+        topDirs.Add("BdaRelay");
+        topDirs.Add("Squad");
+        topDirs.Add("SquadExpansion");
+        topDirs.Add("Custom");
+
+        string backupRoot = null;
+        foreach (var dir in Directory.GetDirectories(gameData))
+        {
+            var name = Path.GetFileName(dir);
+            if (topDirs.Contains(name)) continue;
+
+            if (backupRoot == null)
+            {
+                backupRoot = Path.Combine(kspDir, "GameData_Installer_Removed_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+                Directory.CreateDirectory(backupRoot);
+            }
+
+            try
+            {
+                Directory.Move(dir, Path.Combine(backupRoot, name));
+                Console.WriteLine("  未包含的模组已移动到备份: " + name);
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine("  无法移动额外模组 " + name + "：" + e.Message);
+            }
+        }
+
+        foreach (var top in topDirs)
+        {
+            var topDir = Path.Combine(gameData, top);
+            if (!Directory.Exists(topDir)) continue;
+
+            foreach (var file in Directory.GetFiles(topDir, "*", SearchOption.AllDirectories))
+            {
+                var rel = file.Substring(gameData.Length + 1).Replace('\\', '/');
+                if (paths.Contains(rel)) continue;
+                try
+                {
+                    File.Delete(file);
+                    Console.WriteLine("  删除包外文件: " + rel);
+                }
+                catch (Exception e)
+                {
+                    Console.WriteLine("  无法删除包外文件 " + rel + "：" + e.Message);
+                }
+            }
+        }
+    }
+
+    private static string EncodePath(string path)
+    {
+        var parts = path.Replace('\\', '/').Split('/');
+        for (var i = 0; i < parts.Length; i++) parts[i] = Uri.EscapeDataString(parts[i]);
+        return string.Join("/", parts);
+    }
+
+    private static string HashFile(string path)
+    {
+        using (var sha = SHA256.Create())
+        using (var stream = File.OpenRead(path))
+            return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+    }
+
+    private static int Finish(string selected, bool ok, bool restart, bool noPause)
+    {
+        Console.WriteLine(ok ? "安装完成。" : "安装失败。");
+        Console.WriteLine("注意：GameData 根目录的旧压缩包不会自动删除。");
+        if (ok && restart)
+        {
+            var kspExe = Path.Combine(selected, "KSP_x64.exe");
+            if (File.Exists(kspExe))
+            {
+                Console.WriteLine("正在重启 KSP...");
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = kspExe,
+                    WorkingDirectory = selected,
+                    UseShellExecute = true
+                });
+            }
+        }
+        Pause(noPause);
+        return ok ? 0 : 3;
+    }
+
     private static void DrawProgress(string label, long current, long total)
     {
         const int width = 36;
@@ -540,4 +811,18 @@ internal static class BdaRelayOnlineSetup
         }
         catch { }
     }
+}
+
+public sealed class PackManifest
+{
+    public List<PackFile> files { get; set; }
+    public string baseUrl { get; set; }
+    public string fullPackUrl { get; set; }
+}
+
+public sealed class PackFile
+{
+    public string path { get; set; }
+    public string sha256 { get; set; }
+    public long size { get; set; }
 }

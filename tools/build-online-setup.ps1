@@ -21,7 +21,8 @@ $refs = @(
     (Join-Path $fx "System.dll"),
     (Join-Path $fx "System.Core.dll"),
     (Join-Path $fx "System.IO.Compression.dll"),
-    (Join-Path $fx "System.IO.Compression.FileSystem.dll")
+    (Join-Path $fx "System.IO.Compression.FileSystem.dll"),
+    (Join-Path $fx "System.Web.Extensions.dll")
 )
 
 $cscArgs = @(

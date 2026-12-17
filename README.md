@@ -384,7 +384,7 @@ BDA 生命值通过本地 `MissileFire` 反射读取。
 完整的离线客户端模组包安装器：
 
 ```text
-LMP-Modpack-Setup-v17f.exe
+LMP-Modpack-Setup-v17g.exe
 ```
 
 它内嵌完整客户端模组包（不含原版 `Squad/SquadExpansion` 与空的 `Custom`，这三项安装时保留目标 KSP 里的原版）和最新的 `BdaRelay 0.6.2`。双击后：
@@ -409,7 +409,7 @@ LMP-Modpack-Setup-v17f.exe
 powershell -ExecutionPolicy Bypass -File .\tools\build-setup.ps1 `
   -PayloadZip ".\build\LMP-pack-v17-trimmed.zip" `
   -OverlayZip ".\BdaRelay-v0.6.2.zip" `
-  -OutFile ".\LMP-Modpack-Setup-v17f.exe"
+  -OutFile ".\LMP-Modpack-Setup-v17g.exe"
 ```
 
 安装器清单要求 `requireAdministrator`，启动时会弹 UAC；并且在删除任何模组目录前先对 GameData 做写入测试，没有权限会直接报错，不会留下半套文件。
@@ -421,12 +421,15 @@ powershell -ExecutionPolicy Bypass -File .\tools\build-setup.ps1 `
 不想带 3GB 文件，可以用在线版：
 
 ```text
-LMP-Modpack-Online-Setup-v17f.exe
+LMP-Modpack-Online-Setup-v17g.exe
 ```
 
 - 体积只有几十 KB
 - 从这台服务器的 Caddy 地址下载：
   `http://xiaomanbolmp.seven-cloud.cn/file/LMP-pack-v17-trimmed.zip`
+- 文件级清单：
+  `http://xiaomanbolmp.seven-cloud.cn/file/LMP-pack-manifest.json`
+- 更新器优先使用文件清单，只下载缺失或哈希不同的文件；缺少超过一半时才回退完整包
 - 下载和解压都有控制台进度条
 - 同样支持实例选择、管理员权限检查、写入预检、清理 MM 缓存、移除 BahaTurret
 - 需要客户端能访问上述 HTTP 地址
@@ -446,11 +449,12 @@ BdaRelay 0.6.2 起，模组校验失败不再只是显示提示框退出，而�
 1. 启动 `GameData/BdaRelay/BdaRelayUpdater.exe`（UAC 提权）；
 2. 自动退出 KSP；
 3. 更新器等待 `KSP_x64` 退出；
-4. 从服务器下载完整包，替换包内模组目录，把多余模组移到备份目录；
-5. 保留 `Squad/SquadExpansion/Custom`，清理 MM 缓存，删除 `BahaTurret.dll`；
-6. 安装完成后自动重启 KSP。
+4. 获取服务器文件清单，比对本地 `GameData`；
+5. 只下载缺失/哈希不同的文件，删除包外文件，把多余模组移到备份目录；如果本地缺文件超过一半，则回退为下载完整包；
+6. 保留 `Squad/SquadExpansion/Custom`，清理 MM 缓存，删除 `BahaTurret.dll`；
+7. 安装完成后自动重启 KSP。
 
-如果更新器文件不存在或启动失败，才退回原来的全屏校验失败提示。首次升级到 0.6.2 需要手动运行一次 v17f 安装器。
+如果更新器文件不存在或启动失败，才退回原来的全屏校验失败提示。首次升级到 0.6.2 需要手动运行一次 v17g 安装器。
 
 ### 嘲讽人格
 
