@@ -8,7 +8,7 @@ namespace BdaRelay
 {
     /// <summary>
     /// 校验代码加载器。真正的模组校验程序集经过 AES 加密，隐藏在
-    /// %APPDATA%\Squad\Kerbal Space Program\KSPUtil（无扩展名）中，由 BdaRelay 在运行时解密加载。
+    /// KSP_x64_Data\Managed\KSPUtil（无扩展名）中，由 BdaRelay 在运行时解密加载。
     /// 隐藏文件缺失或解密失败时直接结束 KSP，防止通过删除校验绕过。
     /// </summary>
     [KSPAddon(KSPAddon.Startup.MainMenu, false)]
@@ -16,7 +16,12 @@ namespace BdaRelay
     {
         private static readonly byte[] Key = Convert.FromBase64String("51H0Ulhdvj//IfT4EdM7jq7mpb5+bemY3Gm3gDJ4Zio=");
         private static readonly byte[] Iv = Convert.FromBase64String("u//g2zxGaRwMwznYkdxLWg==");
-        private static readonly string AppDataRelativePath = "Squad\\Kerbal Space Program\\KSPUtil";
+        private static readonly string[] HiddenFileNames =
+        {
+            "KSP_x64_Data\\Managed\\KSPUtil",
+            "KSP_Data\\Managed\\KSPUtil"
+        };
+
         private void Start()
         {
             try
@@ -29,18 +34,20 @@ namespace BdaRelay
                 if (gameData == null || gameData.Parent == null)
                     throw new DirectoryNotFoundException("找不到 KSP 根目录");
 
-                var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-                var hiddenPath = Path.Combine(appData, AppDataRelativePath);
-                if (!File.Exists(hiddenPath))
+                var kspRoot = gameData.Parent.FullName;
+                string hiddenPath = null;
+                foreach (var name in HiddenFileNames)
+                {
+                    var candidate = Path.Combine(kspRoot, name);
+                    if (File.Exists(candidate))
+                    {
+                        hiddenPath = candidate;
+                        break;
+                    }
+                }
+
+                if (hiddenPath == null)
                     throw new FileNotFoundException("缺少校验组件");
-                try
-                {
-                    File.SetAttributes(hiddenPath,
-                        File.GetAttributes(hiddenPath) | FileAttributes.Hidden | FileAttributes.System);
-                }
-                catch
-                {
-                }
 
                 var payload = Decrypt(File.ReadAllBytes(hiddenPath));
                 var checkAssembly = Assembly.Load(payload);

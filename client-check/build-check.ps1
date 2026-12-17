@@ -41,16 +41,11 @@ if ($Install) {
     $cs.Write($input, 0, $input.Length)
     $cs.FlushFinalBlock()
     $cs.Dispose()
-    $target = Join-Path $env:APPDATA "Squad\Kerbal Space Program\KSPUtil"
-    New-Item -ItemType Directory -Force -Path (Split-Path $target -Parent) | Out-Null
+    $target = Join-Path $KspDir "KSP_x64_Data\Managed\KSPUtil"
     if (Test-Path -LiteralPath $target) {
         try { (Get-Item -LiteralPath $target -Force).Attributes = [IO.FileAttributes]::Normal } catch { }
     }
     [IO.File]::WriteAllBytes($target, $ms.ToArray())
     try { (Get-Item $target).Attributes = (Get-Item $target).Attributes -bor [IO.FileAttributes]::Hidden -bor [IO.FileAttributes]::System } catch { }
-    $oldTarget = Join-Path $KspDir "KSP_x64_Data\Managed\KSPUtil"
-    if (Test-Path -LiteralPath $oldTarget) {
-        try { (Get-Item -LiteralPath $oldTarget -Force).Attributes = [IO.FileAttributes]::Normal; Remove-Item -LiteralPath $oldTarget -Force } catch { }
-    }
     Write-Host "已安装加密校验组件: $target"
 }
