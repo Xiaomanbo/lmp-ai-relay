@@ -482,6 +482,15 @@ internal static class BdaRelayOnlineSetup
         return CheckUrl(fullUrl);
     }
 
+    private static string ResolveLocalPath(string kspDir, string relative)
+    {
+        var rel = relative.Replace('/', Path.DirectorySeparatorChar);
+        if (relative.StartsWith("KSP_x64_Data/", StringComparison.OrdinalIgnoreCase) ||
+            relative.StartsWith("KSP_Data/", StringComparison.OrdinalIgnoreCase))
+            return Path.Combine(kspDir, rel);
+        return Path.Combine(kspDir, "GameData", rel);
+    }
+
     private static List<PackFile> FindMissing(string kspDir, PackManifest manifest, out long missingBytes)
     {
         missingBytes = 0;
@@ -491,7 +500,7 @@ internal static class BdaRelayOnlineSetup
         foreach (var file in manifest.files)
         {
             if (file == null || string.IsNullOrWhiteSpace(file.path)) continue;
-            var local = Path.Combine(gameData, file.path.Replace('/', Path.DirectorySeparatorChar));
+            var local = ResolveLocalPath(kspDir, file.path);
             var ok = false;
             try
             {
@@ -530,7 +539,7 @@ internal static class BdaRelayOnlineSetup
 
             foreach (var file in missing)
             {
-                var local = Path.Combine(gameData, file.path.Replace('/', Path.DirectorySeparatorChar));
+                var local = ResolveLocalPath(kspDir, file.path);
                 if (string.Equals(Path.GetFullPath(local), self, StringComparison.OrdinalIgnoreCase))
                 {
                     Console.WriteLine("  跳过正在运行的更新器自身: " + file.path);

@@ -19,6 +19,7 @@ namespace BdaRelay
     [KSPAddon(KSPAddon.Startup.MainMenu, false)]
     public class BdaRelayModCheck : MonoBehaviour
     {
+        public static string GameDataPath = "";
         private const string Channel = "ModCheck";
         private const float SendIntervalSeconds = 5f;
         private const float TimeoutSeconds = 90f;
@@ -141,10 +142,14 @@ namespace BdaRelay
             try
             {
                 var dllPath = Assembly.GetExecutingAssembly().Location;
-                var pluginDir = Path.GetDirectoryName(dllPath);
+                var pluginDir = string.IsNullOrEmpty(GameDataPath)
+                    ? Path.GetDirectoryName(dllPath)
+                    : Path.Combine(GameDataPath, "BdaRelay");
                 if (string.IsNullOrEmpty(pluginDir)) return false;
 
-                var gameData = Directory.GetParent(pluginDir);
+                var gameData = string.IsNullOrEmpty(GameDataPath)
+                    ? Directory.GetParent(pluginDir)
+                    : new DirectoryInfo(GameDataPath);
                 if (gameData == null || gameData.Parent == null) return false;
 
                 var kspRoot = gameData.Parent.FullName;
@@ -218,7 +223,9 @@ namespace BdaRelay
         {
             var dllPath = Assembly.GetExecutingAssembly().Location;
             var pluginDir = Path.GetDirectoryName(dllPath);
-            var gameData = pluginDir == null ? null : Directory.GetParent(pluginDir);
+            var gameData = string.IsNullOrEmpty(GameDataPath)
+                ? (pluginDir == null ? null : Directory.GetParent(pluginDir))
+                : new DirectoryInfo(GameDataPath);
             if (gameData == null || !Directory.Exists(gameData.FullName))
                 throw new DirectoryNotFoundException("找不到 GameData 目录");
 
