@@ -27,20 +27,25 @@ $cscArgs += (Join-Path $PSScriptRoot "BdaRelayModCheck.cs")
 if ($LASTEXITCODE -ne 0) { throw "校验程序集编译失败" }
 Write-Host "编译成功: $(Join-Path $outDir 'BdaRelayCheck.dll')"
 
+$key = [Convert]::FromBase64String("51H0Ulhdvj//IfT4EdM7jq7mpb5+bemY3Gm3gDJ4Zio=")
+$iv = [Convert]::FromBase64String("u//g2zxGaRwMwznYkdxLWg==")
+$aes = [Security.Cryptography.Aes]::Create()
+$aes.Key = $key
+$aes.IV = $iv
+$aes.Mode = [Security.Cryptography.CipherMode]::CBC
+$aes.Padding = [Security.Cryptography.PaddingMode]::PKCS7
+$input = [IO.File]::ReadAllBytes((Join-Path $outDir "BdaRelayCheck.dll"))
+$ms = New-Object IO.MemoryStream
+$cs = New-Object Security.Cryptography.CryptoStream($ms, $aes.CreateEncryptor(), [Security.Cryptography.CryptoStreamMode]::Write)
+$cs.Write($input, 0, $input.Length)
+$cs.FlushFinalBlock()
+$cs.Dispose()
+$blob = Join-Path $root "build\BdaRelayCheck.dat"
+New-Item -ItemType Directory -Force -Path (Split-Path $blob -Parent) | Out-Null
+[IO.File]::WriteAllBytes($blob, $ms.ToArray())
+Write-Host "已生成加密校验资源: $blob"
+
 if ($Install) {
-    $key = [Convert]::FromBase64String("51H0Ulhdvj//IfT4EdM7jq7mpb5+bemY3Gm3gDJ4Zio=")
-    $iv = [Convert]::FromBase64String("u//g2zxGaRwMwznYkdxLWg==")
-    $aes = [Security.Cryptography.Aes]::Create()
-    $aes.Key = $key
-    $aes.IV = $iv
-    $aes.Mode = [Security.Cryptography.CipherMode]::CBC
-    $aes.Padding = [Security.Cryptography.PaddingMode]::PKCS7
-    $input = [IO.File]::ReadAllBytes((Join-Path $outDir "BdaRelayCheck.dll"))
-    $ms = New-Object IO.MemoryStream
-    $cs = New-Object Security.Cryptography.CryptoStream($ms, $aes.CreateEncryptor(), [Security.Cryptography.CryptoStreamMode]::Write)
-    $cs.Write($input, 0, $input.Length)
-    $cs.FlushFinalBlock()
-    $cs.Dispose()
     $target = Join-Path $KspDir "KSP_x64_Data\Managed\KSPUtil"
     if (Test-Path -LiteralPath $target) {
         try { (Get-Item -LiteralPath $target -Force).Attributes = [IO.FileAttributes]::Normal } catch { }

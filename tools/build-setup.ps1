@@ -7,8 +7,8 @@
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 
-if (-not $OverlayZip) { $OverlayZip = Join-Path $root "BdaRelay-v0.6.4.zip" }
-if (-not $OutFile) { $OutFile = Join-Path $root "LMP-Modpack-Setup-v17i.exe" }
+if (-not $OverlayZip) { $OverlayZip = Join-Path $root "BdaRelay-v0.6.6.zip" }
+if (-not $OutFile) { $OutFile = Join-Path $root "LMP-Modpack-Setup-v17k.exe" }
 if (-not $PayloadZip) {
     $PayloadZip = Join-Path $root "build\LMP-pack-v17-trimmed.zip"
 }

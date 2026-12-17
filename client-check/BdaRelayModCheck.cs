@@ -22,14 +22,15 @@ namespace BdaRelay
         public static string GameDataPath = "";
         private const string Channel = "ModCheck";
         private const float SendIntervalSeconds = 5f;
+        private const float RecheckIntervalSeconds = 30f;
         private const float TimeoutSeconds = 90f;
         private const float QuitDelaySeconds = 30f;
 
         private float _nextSendTime;
         private float _deadline;
         private float _quitAt;
-        private bool _done;
         private bool _failed;
+        private bool _passed;
         private string _message = "";
         private byte[] _request;
         private GUIStyle _titleStyle;
@@ -70,18 +71,28 @@ namespace BdaRelay
                 return;
             }
 
-            if (_done) return;
-
             if (Time.realtimeSinceStartup >= _nextSendTime)
-                SendRequest();
+            {
+                try
+                {
+                    _request = BuildManifest();
+                    SendRequest();
+                }
+                catch (Exception e)
+                {
+                    Fail("模组定时校验失败：\n" + e.Message);
+                    return;
+                }
+            }
 
-            if (Time.realtimeSinceStartup >= _deadline)
+            if (!_passed && Time.realtimeSinceStartup >= _deadline)
                 Fail("无法连接服务器完成模组校验。\n请确认 LMP 已连接，且服务器已配置 modlist.json。");
         }
 
         private void SendRequest()
         {
-            _nextSendTime = Time.realtimeSinceStartup + SendIntervalSeconds;
+            _nextSendTime = Time.realtimeSinceStartup + (_passed ? RecheckIntervalSeconds : SendIntervalSeconds);
+            _deadline = Time.realtimeSinceStartup + TimeoutSeconds;
             if (_request == null || _request.Length == 0) return;
 
             try
@@ -103,13 +114,14 @@ namespace BdaRelay
 
         private void OnModMessageReceived(string modName, byte[] data)
         {
-            if (_done || modName != Channel || data == null || data.Length == 0) return;
+            if (_failed || modName != Channel || data == null || data.Length == 0) return;
 
             if (data[0] == 1)
             {
-                _done = true;
-                Debug.Log("[BdaRelay] 模组列表校验通过");
-                Destroy(this);
+                if (!_passed) Debug.Log("[BdaRelay] 模组列表校验通过，之后每 30 秒复查");
+                _passed = true;
+                _deadline = float.MaxValue;
+                _nextSendTime = Time.realtimeSinceStartup + RecheckIntervalSeconds;
                 return;
             }
 
@@ -119,17 +131,16 @@ namespace BdaRelay
 
         private void Fail(string message)
         {
-            if (_done) return;
+            if (_failed) return;
 
             if (TryLaunchUpdater())
             {
-                _done = true;
+                _failed = true;
                 Debug.LogWarning("[BdaRelay] 模组校验失败，已启动自动更新器并退出 KSP。");
                 Application.Quit();
                 return;
             }
 
-            _done = true;
             _failed = true;
             _message = message;
             _quitAt = Time.realtimeSinceStartup + QuitDelaySeconds;

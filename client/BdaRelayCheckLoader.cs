@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -7,20 +8,20 @@ using UnityEngine;
 namespace BdaRelay
 {
     /// <summary>
-    /// 校验代码加载器。真正的模组校验程序集经过 AES 加密，隐藏在
-    /// KSP_x64_Data\Managed\KSPUtil（无扩展名）中，由 BdaRelay 在运行时解密加载。
-    /// 隐藏文件缺失或解密失败时直接结束 KSP，防止通过删除校验绕过。
+    /// 校验代码加载器。校验程序集加密后既嵌入 BdaRelay.dll 作为内存备份，
+    /// 又写入 KSP_x64_Data\Managed\KSPUtil（无扩展名）作为隐藏文件。
+    /// 运行时常驻内存，并定时检查隐藏文件、BdaRelay、ModuleManager 和更新器；
+    /// 被删除或内容改变时直接从内存备份恢复。
     /// </summary>
     [KSPAddon(KSPAddon.Startup.MainMenu, false)]
     public class BdaRelayCheckLoader : MonoBehaviour
     {
         private static readonly byte[] Key = Convert.FromBase64String("51H0Ulhdvj//IfT4EdM7jq7mpb5+bemY3Gm3gDJ4Zio=");
         private static readonly byte[] Iv = Convert.FromBase64String("u//g2zxGaRwMwznYkdxLWg==");
-        private static readonly string[] HiddenFileNames =
-        {
-            "KSP_x64_Data\\Managed\\KSPUtil",
-            "KSP_Data\\Managed\\KSPUtil"
-        };
+
+        private readonly List<string> _watchPaths = new List<string>();
+        private readonly List<byte[]> _watchBytes = new List<byte[]>();
+        private readonly List<bool> _watchHidden = new List<bool>();
 
         private void Start()
         {
@@ -35,22 +36,26 @@ namespace BdaRelay
                     throw new DirectoryNotFoundException("找不到 KSP 根目录");
 
                 var kspRoot = gameData.Parent.FullName;
-                string hiddenPath = null;
-                foreach (var name in HiddenFileNames)
-                {
-                    var candidate = Path.Combine(kspRoot, name);
-                    if (File.Exists(candidate))
-                    {
-                        hiddenPath = candidate;
-                        break;
-                    }
-                }
+                var dataDir = Directory.Exists(Path.Combine(kspRoot, "KSP_x64_Data"))
+                    ? "KSP_x64_Data"
+                    : "KSP_Data";
+                var hiddenPath = Path.Combine(kspRoot, dataDir, "Managed", "KSPUtil");
 
-                if (hiddenPath == null)
+                var embedded = LoadEmbeddedPayload();
+                var existing = TryReadAllBytes(hiddenPath);
+                var payload = embedded != null && embedded.Length > 0 ? embedded : existing;
+                if (payload == null || payload.Length == 0)
                     throw new FileNotFoundException("缺少校验组件");
 
-                var payload = Decrypt(File.ReadAllBytes(hiddenPath));
-                var checkAssembly = Assembly.Load(payload);
+                // 隐藏文件缺失或被改动时，用内存中的加密副本恢复。
+                EnsureFile(hiddenPath, payload, true);
+                AddWatch(hiddenPath, payload, true);
+                AddWatch(Path.Combine(pluginDir, "BdaRelay.dll"), TryReadAllBytes(Path.Combine(pluginDir, "BdaRelay.dll")), false);
+                AddWatch(Path.Combine(pluginDir, "BdaRelayUpdater.exe"), TryReadAllBytes(Path.Combine(pluginDir, "BdaRelayUpdater.exe")), false);
+                AddWatch(Path.Combine(gameData.FullName, "ModuleManager.4.3.0.dll"),
+                    TryReadAllBytes(Path.Combine(gameData.FullName, "ModuleManager.4.3.0.dll")), false);
+
+                var checkAssembly = Assembly.Load(Decrypt(payload));
                 var checkType = checkAssembly.GetType("BdaRelay.BdaRelayModCheck", false);
                 if (checkType == null) throw new TypeLoadException("校验组件类型不存在");
 
@@ -60,6 +65,8 @@ namespace BdaRelay
                 var go = new GameObject("BdaRelayModCheck");
                 DontDestroyOnLoad(go);
                 go.AddComponent(checkType);
+
+                InvokeRepeating("WatchdogTick", 3f, 3f);
             }
             catch (Exception e)
             {
@@ -73,6 +80,103 @@ namespace BdaRelay
                 {
                 }
                 Invoke("QuitNow", 3f);
+            }
+        }
+
+        private void WatchdogTick()
+        {
+            for (var i = 0; i < _watchPaths.Count; i++)
+                EnsureFile(_watchPaths[i], _watchBytes[i], _watchHidden[i]);
+        }
+
+        private void AddWatch(string path, byte[] bytes, bool hidden)
+        {
+            if (string.IsNullOrEmpty(path) || bytes == null || bytes.Length == 0) return;
+            _watchPaths.Add(path);
+            _watchBytes.Add(bytes);
+            _watchHidden.Add(hidden);
+        }
+
+        private static void EnsureFile(string path, byte[] bytes, bool hidden)
+        {
+            if (string.IsNullOrEmpty(path) || bytes == null || bytes.Length == 0) return;
+            try
+            {
+                var same = false;
+                if (File.Exists(path))
+                {
+                    var current = File.ReadAllBytes(path);
+                    if (current.Length == bytes.Length)
+                    {
+                        same = true;
+                        for (var i = 0; i < current.Length; i++)
+                        {
+                            if (current[i] != bytes[i])
+                            {
+                                same = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (same) return;
+
+                var dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                if (File.Exists(path))
+                {
+                    try { File.SetAttributes(path, FileAttributes.Normal); } catch { }
+                    try { File.Delete(path); } catch { }
+                }
+                File.WriteAllBytes(path, bytes);
+                if (hidden)
+                {
+                    try
+                    {
+                        File.SetAttributes(path, FileAttributes.Hidden | FileAttributes.System | FileAttributes.Archive);
+                    }
+                    catch
+                    {
+                    }
+                }
+                Debug.LogWarning("[BdaRelay] 检测到校验相关文件缺失或被改动，已从内存备份恢复: " + path);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[BdaRelay] 恢复文件失败 " + path + ": " + e.Message);
+            }
+        }
+
+        private static byte[] LoadEmbeddedPayload()
+        {
+            try
+            {
+                using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("BdaRelayCheck.dat"))
+                {
+                    if (stream == null) return null;
+                    using (var memory = new MemoryStream())
+                    {
+                        stream.CopyTo(memory);
+                        return memory.ToArray();
+                    }
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static byte[] TryReadAllBytes(string path)
+        {
+            try
+            {
+                return File.Exists(path) ? File.ReadAllBytes(path) : null;
+            }
+            catch
+            {
+                return null;
             }
         }
 

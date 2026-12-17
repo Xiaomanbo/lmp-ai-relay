@@ -46,6 +46,10 @@ if (Test-Path $lmpPlugins) {
             $lines += '/reference:"' + $_.FullName + '"'
         }
 }
+$blob = Join-Path $root "build\BdaRelayCheck.dat"
+if (Test-Path $blob) {
+    $lines += '/resource:"' + $blob + '",BdaRelayCheck.dat'
+}
 $lines += ""
 Get-ChildItem $PSScriptRoot -Filter *.cs | ForEach-Object {
     $lines += '"' + $_.FullName + '"'
