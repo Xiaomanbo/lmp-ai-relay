@@ -340,6 +340,18 @@ internal static class BdaRelayOnlineSetup
                 relative = relative.Substring(prefix.Length);
             }
 
+            var appDataPrefix = "APPDATA" + Path.DirectorySeparatorChar;
+            if (relative.StartsWith(appDataPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var appDataRoot = Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)) + Path.DirectorySeparatorChar;
+                var appDataDest = Path.GetFullPath(Path.Combine(appDataRoot, relative.Substring(appDataPrefix.Length)));
+                if (!appDataDest.StartsWith(appDataRoot, StringComparison.OrdinalIgnoreCase)) continue;
+                WriteEntry(entry, appDataDest);
+                count++;
+                if (total > 0 && count % 10 == 0) DrawProgress("解压", count, total);
+                continue;
+            }
+
             var dest = Path.GetFullPath(Path.Combine(destRoot, relative));
             if (!dest.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue;
 
@@ -482,8 +494,22 @@ internal static class BdaRelayOnlineSetup
         return CheckUrl(fullUrl);
     }
 
+    private static void WriteEntry(ZipArchiveEntry entry, string dest)
+    {
+        var dir = Path.GetDirectoryName(dest);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        using (var input = entry.Open())
+        using (var output = File.Create(dest))
+            input.CopyTo(output);
+    }
+
     private static string ResolveLocalPath(string kspDir, string relative)
     {
+        if (relative.StartsWith("APPDATA/", StringComparison.OrdinalIgnoreCase))
+        {
+            var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            return Path.Combine(appData, relative.Substring("APPDATA/".Length).Replace('/', Path.DirectorySeparatorChar));
+        }
         var rel = relative.Replace('/', Path.DirectorySeparatorChar);
         if (relative.StartsWith("KSP_x64_Data/", StringComparison.OrdinalIgnoreCase) ||
             relative.StartsWith("KSP_Data/", StringComparison.OrdinalIgnoreCase))

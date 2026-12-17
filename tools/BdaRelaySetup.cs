@@ -41,7 +41,7 @@ internal static class BdaRelaySetup
         try
         {
             Console.WriteLine("LMP 客户端模组包自解压安装器");
-            Console.WriteLine("完整模组包 + BdaRelay 0.6.4（离线，不联网）");
+            Console.WriteLine("完整模组包 + BdaRelay 0.6.5（离线，不联网）");
 
             if (checkOnly)
                 return CheckPayload();
@@ -205,7 +205,7 @@ internal static class BdaRelaySetup
                 using (var overlayArchive = new ZipArchive(overlay, ZipArchiveMode.Read))
                 {
                     var overlayCount = ExtractArchive(overlayArchive, kspDir, null);
-                    Console.WriteLine("  已叠加 BdaRelay 0.6.4：" + overlayCount + " 个文件。");
+                    Console.WriteLine("  已叠加 BdaRelay 0.6.5：" + overlayCount + " 个文件。");
                 }
             }
 
@@ -255,6 +255,17 @@ internal static class BdaRelaySetup
                 if (string.IsNullOrEmpty(relative)) continue;
             }
 
+            var appDataPrefix = "APPDATA" + Path.DirectorySeparatorChar;
+            if (relative.StartsWith(appDataPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var appDataRoot = Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)) + Path.DirectorySeparatorChar;
+                var appDataDest = Path.GetFullPath(Path.Combine(appDataRoot, relative.Substring(appDataPrefix.Length)));
+                if (!appDataDest.StartsWith(appDataRoot, StringComparison.OrdinalIgnoreCase)) continue;
+                WriteEntry(entry, appDataDest);
+                count++;
+                continue;
+            }
+
             var dest = Path.GetFullPath(Path.Combine(destRoot, relative));
             if (!dest.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue;
 
@@ -269,6 +280,15 @@ internal static class BdaRelaySetup
         }
 
         return count;
+    }
+
+    private static void WriteEntry(ZipArchiveEntry entry, string dest)
+    {
+        var dir = Path.GetDirectoryName(dest);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        using (var input = entry.Open())
+        using (var output = File.Create(dest))
+            input.CopyTo(output);
     }
 
     private static void MoveExtraMods(string kspDir, string gameData)
