@@ -3,5 +3,6 @@ using System.Reflection;
 [assembly: AssemblyTitle("BdaRelay")]
 [assembly: AssemblyDescription("LMP client relay for BDArmory combat telemetry")]
 [assembly: AssemblyProduct("BdaRelay")]
-[assembly: AssemblyVersion("0.6.2.0")]
-[assembly: AssemblyFileVersion("0.6.2.0")]
+[assembly: AssemblyVersion("0.6.3.0")]
+[assembly: AssemblyFileVersion("0.6.3.0")]
+[assembly: KSPAssembly("BdaRelay", 0, 6)]

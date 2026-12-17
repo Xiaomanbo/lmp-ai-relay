@@ -12,18 +12,21 @@ if (-not (Test-Path $gameData)) {
     throw "找不到 GameData：$gameData"
 }
 
-$modDirs = Get-ChildItem $gameData -Directory | Sort-Object Name
+$excluded = @("Squad", "SquadExpansion")
+$modDirs = Get-ChildItem $gameData -Directory | Where-Object { $excluded -notcontains $_.Name } | Sort-Object Name
 $mods = @()
 $dlls = [ordered]@{}
 
 foreach ($dir in $modDirs) {
     $mods += $dir.Name
+}
 
-    Get-ChildItem $dir.FullName -Recurse -Filter *.dll -File | Sort-Object FullName | ForEach-Object {
-        $relative = $_.FullName.Substring($gameData.Length + 1).Replace('\', '/')
-        $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-        $dlls[$relative] = $hash
-    }
+Get-ChildItem $gameData -Recurse -Filter *.dll -File | Sort-Object FullName | ForEach-Object {
+    $relative = $_.FullName.Substring($gameData.Length + 1).Replace('\', '/')
+    $top = $relative.Split('/')[0]
+    if ($excluded -contains $top) { return }
+    $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    $dlls[$relative] = $hash
 }
 
 $manifest = [ordered]@{

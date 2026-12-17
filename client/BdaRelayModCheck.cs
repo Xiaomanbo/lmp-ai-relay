@@ -222,20 +222,26 @@ namespace BdaRelay
             if (gameData == null || !Directory.Exists(gameData.FullName))
                 throw new DirectoryNotFoundException("找不到 GameData 目录");
 
+            var excluded = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "Squad", "SquadExpansion"
+            };
+
             var mods = new List<string>();
             foreach (var dir in Directory.GetDirectories(gameData.FullName))
-                mods.Add(Path.GetFileName(dir));
+            {
+                var name = Path.GetFileName(dir);
+                if (!excluded.Contains(name)) mods.Add(name);
+            }
             mods.Sort(StringComparer.OrdinalIgnoreCase);
 
             var dlls = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var mod in mods)
+            foreach (var file in Directory.GetFiles(gameData.FullName, "*.dll", SearchOption.AllDirectories))
             {
-                var modDir = Path.Combine(gameData.FullName, mod);
-                foreach (var file in Directory.GetFiles(modDir, "*.dll", SearchOption.AllDirectories))
-                {
-                    var relative = file.Substring(gameData.FullName.Length + 1).Replace('\\', '/');
-                    dlls[relative] = Sha256(file);
-                }
+                var relative = file.Substring(gameData.FullName.Length + 1).Replace('\\', '/');
+                var topDir = relative.Split('/')[0];
+                if (excluded.Contains(topDir)) continue;
+                dlls[relative] = Sha256(file);
             }
 
             var sb = new StringBuilder();
