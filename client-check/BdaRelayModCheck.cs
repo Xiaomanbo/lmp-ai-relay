@@ -37,6 +37,7 @@ namespace BdaRelay
         private float _quitAt;
         private bool _failed;
         private bool _passed;
+        private bool _subscribed;
         private string _message = "";
         private byte[] _request;
         private GUIStyle _titleStyle;
@@ -46,26 +47,43 @@ namespace BdaRelay
         {
             try
             {
-                ModApiEvent.onModMessageReceived.Add(OnModMessageReceived);
+                EnsureSubscribed();
                 _request = BuildManifest();
                 _deadline = Time.realtimeSinceStartup + TimeoutSeconds;
                 SendRequest();
             }
             catch (Exception e)
             {
-                Fail("模组校验初始化失败：\n" + e.Message);
+                RetryLater("模组校验初始化失败，稍后重试: " + e.Message);
             }
+        }
+
+        private void EnsureSubscribed()
+        {
+            if (_subscribed) return;
+            ModApiEvent.onModMessageReceived.Add(OnModMessageReceived);
+            _subscribed = true;
         }
 
         private void OnDestroy()
         {
             try
             {
-                ModApiEvent.onModMessageReceived.Remove(OnModMessageReceived);
+                if (_subscribed) ModApiEvent.onModMessageReceived.Remove(OnModMessageReceived);
+                _subscribed = false;
             }
             catch
             {
             }
+        }
+
+        private void RetryLater(string message)
+        {
+            Debug.LogWarning("[BdaRelay] " + message);
+            _request = null;
+            _passed = false;
+            _nextSendTime = Time.realtimeSinceStartup + 10f;
+            _deadline = Time.realtimeSinceStartup + TimeoutSeconds;
         }
 
         private void Update()
@@ -91,18 +109,19 @@ namespace BdaRelay
             {
                 try
                 {
+                    EnsureSubscribed();
                     _request = BuildManifest();
                     SendRequest();
                 }
                 catch (Exception e)
                 {
-                    Fail("模组定时校验失败：\n" + e.Message);
+                    RetryLater("模组定时校验失败，稍后重试: " + e.Message);
                     return;
                 }
             }
 
             if (!_passed && Time.realtimeSinceStartup >= _deadline)
-                Fail("无法连接服务器完成模组校验。\n请确认 LMP 已连接，且服务器已配置 modlist.json。");
+                RetryLater("无法连接服务器完成模组校验，稍后重试。请确认 LMP 已连接，且服务器已配置 modlist.json。");
         }
 
         private void SendRequest()
@@ -169,14 +188,14 @@ namespace BdaRelay
             }
             LastPassed = false;
             LastMessage = message;
-            Fail(message);
+            Fail(message, true);
         }
 
-        private void Fail(string message)
+        private void Fail(string message, bool launchUpdater)
         {
             if (_failed) return;
 
-            if (TryLaunchUpdater())
+            if (launchUpdater && TryLaunchUpdater())
             {
                 _failed = true;
                 Debug.LogWarning("[BdaRelay] 模组校验失败，已启动自动更新器并退出 KSP。");
