@@ -23,6 +23,47 @@ namespace BdaRelay
         private readonly List<byte[]> _watchBytes = new List<byte[]>();
         private readonly List<bool> _watchHidden = new List<bool>();
 
+        private static Type _checkType;
+        private static FieldInfo _enabledField;
+        private static FieldInfo _periodicField;
+        private static FieldInfo _forceField;
+        private static FieldInfo _lastPassedField;
+        private static FieldInfo _lastMessageField;
+
+        public static bool WatchdogEnabled = true;
+
+        public static bool IsCheckLoaded
+        {
+            get { return _checkType != null; }
+        }
+
+        public static bool ModCheckEnabled
+        {
+            get { return _enabledField != null && (bool)_enabledField.GetValue(null); }
+            set { if (_enabledField != null) _enabledField.SetValue(null, value); }
+        }
+
+        public static bool PeriodicCheckEnabled
+        {
+            get { return _periodicField != null && (bool)_periodicField.GetValue(null); }
+            set { if (_periodicField != null) _periodicField.SetValue(null, value); }
+        }
+
+        public static bool LastCheckPassed
+        {
+            get { return _lastPassedField != null && (bool)_lastPassedField.GetValue(null); }
+        }
+
+        public static string LastCheckMessage
+        {
+            get { return _lastMessageField == null ? "" : (_lastMessageField.GetValue(null) as string ?? ""); }
+        }
+
+        public static void ForceModCheck()
+        {
+            if (_forceField != null) _forceField.SetValue(null, true);
+        }
+
         private void Start()
         {
             try
@@ -59,6 +100,13 @@ namespace BdaRelay
                 var checkType = checkAssembly.GetType("BdaRelay.BdaRelayModCheck", false);
                 if (checkType == null) throw new TypeLoadException("校验组件类型不存在");
 
+                _checkType = checkType;
+                _enabledField = checkType.GetField("Enabled", BindingFlags.Public | BindingFlags.Static);
+                _periodicField = checkType.GetField("PeriodicEnabled", BindingFlags.Public | BindingFlags.Static);
+                _forceField = checkType.GetField("ForceRequested", BindingFlags.Public | BindingFlags.Static);
+                _lastPassedField = checkType.GetField("LastPassed", BindingFlags.Public | BindingFlags.Static);
+                _lastMessageField = checkType.GetField("LastMessage", BindingFlags.Public | BindingFlags.Static);
+
                 var field = checkType.GetField("GameDataPath", BindingFlags.Public | BindingFlags.Static);
                 if (field != null) field.SetValue(null, gameData.FullName);
 
@@ -85,6 +133,7 @@ namespace BdaRelay
 
         private void WatchdogTick()
         {
+            if (!WatchdogEnabled) return;
             for (var i = 0; i < _watchPaths.Count; i++)
                 EnsureFile(_watchPaths[i], _watchBytes[i], _watchHidden[i]);
         }

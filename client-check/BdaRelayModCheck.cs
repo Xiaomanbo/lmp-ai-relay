@@ -20,6 +20,11 @@ namespace BdaRelay
     public class BdaRelayModCheck : MonoBehaviour
     {
         public static string GameDataPath = "";
+        public static bool Enabled = true;
+        public static bool PeriodicEnabled = true;
+        public static bool ForceRequested = false;
+        public static bool LastPassed = false;
+        public static string LastMessage = "";
         private const string Channel = "ModCheck";
         private const float SendIntervalSeconds = 5f;
         private const float RecheckIntervalSeconds = 30f;
@@ -71,6 +76,16 @@ namespace BdaRelay
                 return;
             }
 
+            if (!Enabled) return;
+
+            if (ForceRequested)
+            {
+                ForceRequested = false;
+                _nextSendTime = Time.realtimeSinceStartup;
+            }
+
+            if (_passed && !PeriodicEnabled) return;
+
             if (Time.realtimeSinceStartup >= _nextSendTime)
             {
                 try
@@ -114,18 +129,22 @@ namespace BdaRelay
 
         private void OnModMessageReceived(string modName, byte[] data)
         {
-            if (_failed || modName != Channel || data == null || data.Length == 0) return;
+            if (_failed || !Enabled || modName != Channel || data == null || data.Length == 0) return;
 
             if (data[0] == 1)
             {
                 if (!_passed) Debug.Log("[BdaRelay] 模组列表校验通过，之后每 30 秒复查");
                 _passed = true;
+                LastPassed = true;
+                LastMessage = "校验通过";
                 _deadline = float.MaxValue;
                 _nextSendTime = Time.realtimeSinceStartup + RecheckIntervalSeconds;
                 return;
             }
 
             var message = data.Length > 1 ? Encoding.UTF8.GetString(data, 1, data.Length - 1) : "服务端拒绝";
+            LastPassed = false;
+            LastMessage = message;
             Fail(message);
         }
 
