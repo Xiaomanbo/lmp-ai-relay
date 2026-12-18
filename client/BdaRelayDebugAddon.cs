@@ -17,6 +17,7 @@ namespace BdaRelay
         private const int DebugWindowId = 0x42A2;
 
         private bool _debugDev;
+        private bool _devReport;
         private bool _showPrompt;
         private bool _authenticated;
         private bool _showHud;
@@ -66,6 +67,7 @@ namespace BdaRelay
         private void LoadConfig()
         {
             _debugDev = false;
+            _devReport = false;
             try
             {
                 if (string.IsNullOrEmpty(_configPath) || !File.Exists(_configPath)) return;
@@ -74,11 +76,16 @@ namespace BdaRelay
                 var value = node.GetValue("debugDev");
                 _debugDev = string.Equals(value, "true", StringComparison.OrdinalIgnoreCase) ||
                             string.Equals(value, "1", StringComparison.OrdinalIgnoreCase);
+                var reportValue = node.GetValue("devReport");
+                _devReport = string.Equals(reportValue, "true", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(reportValue, "1", StringComparison.OrdinalIgnoreCase);
             }
             catch (Exception e)
             {
                 Debug.LogWarning("[BdaRelay] 读取 BdaRelay.cfg 失败: " + e.Message);
             }
+
+            BdaRelayCheckLoader.DevJsonReportEnabled = _devReport;
 
             if (!_debugDev)
             {
@@ -200,6 +207,12 @@ namespace BdaRelay
 
             if (GUILayout.Button("调试 HUD: " + (_showHud ? "开" : "关")))
                 _showHud = !_showHud;
+
+            if (GUILayout.Button("Dev JSON 报告: " + (_devReport ? "开" : "关")))
+            {
+                _devReport = !_devReport;
+                BdaRelayCheckLoader.DevJsonReportEnabled = _devReport;
+            }
 
             GUI.enabled = !string.IsNullOrEmpty(_pluginDir);
             if (GUILayout.Button("清理 ModuleManager 缓存"))

@@ -27,6 +27,7 @@ namespace BdaRelay
         private static FieldInfo _enabledField;
         private static FieldInfo _periodicField;
         private static FieldInfo _forceField;
+        private static FieldInfo _devReportField;
         private static FieldInfo _lastPassedField;
         private static FieldInfo _lastMessageField;
 
@@ -52,6 +53,12 @@ namespace BdaRelay
         public static bool LastCheckPassed
         {
             get { return _lastPassedField != null && (bool)_lastPassedField.GetValue(null); }
+        }
+
+        public static bool DevJsonReportEnabled
+        {
+            get { return _devReportField != null && (bool)_devReportField.GetValue(null); }
+            set { if (_devReportField != null) _devReportField.SetValue(null, value); }
         }
 
         public static string LastCheckMessage
@@ -104,8 +111,11 @@ namespace BdaRelay
                 _enabledField = checkType.GetField("Enabled", BindingFlags.Public | BindingFlags.Static);
                 _periodicField = checkType.GetField("PeriodicEnabled", BindingFlags.Public | BindingFlags.Static);
                 _forceField = checkType.GetField("ForceRequested", BindingFlags.Public | BindingFlags.Static);
+                _devReportField = checkType.GetField("DevJsonReport", BindingFlags.Public | BindingFlags.Static);
                 _lastPassedField = checkType.GetField("LastPassed", BindingFlags.Public | BindingFlags.Static);
                 _lastMessageField = checkType.GetField("LastMessage", BindingFlags.Public | BindingFlags.Static);
+                if (_devReportField != null)
+                    _devReportField.SetValue(null, ReadConfigBool(pluginDir, "devReport"));
 
                 var field = checkType.GetField("GameDataPath", BindingFlags.Public | BindingFlags.Static);
                 if (field != null) field.SetValue(null, gameData.FullName);
@@ -226,6 +236,24 @@ namespace BdaRelay
             catch
             {
                 return null;
+            }
+        }
+
+        private static bool ReadConfigBool(string pluginDir, string key)
+        {
+            try
+            {
+                var path = Path.Combine(pluginDir, "BdaRelay.cfg");
+                if (!File.Exists(path)) return false;
+                var node = ConfigNode.Load(path);
+                if (node == null) return false;
+                var value = node.GetValue(key);
+                return string.Equals(value, "true", StringComparison.OrdinalIgnoreCase) ||
+                       string.Equals(value, "1", StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
             }
         }
 

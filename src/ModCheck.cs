@@ -12,11 +12,27 @@ namespace LmpAiRelay
         public Dictionary<string, string> Dlls { get; set; } = new Dictionary<string, string>();
     }
 
+    public sealed class ModManifestDiff
+    {
+        public List<string> MissingMods { get; set; } = new List<string>();
+        public List<string> ExtraMods { get; set; } = new List<string>();
+        public List<string> MissingDlls { get; set; } = new List<string>();
+        public List<string> ExtraDlls { get; set; } = new List<string>();
+        public List<string> ChangedDlls { get; set; } = new List<string>();
+    }
+
     public static class ModManifestComparer
     {
         public static bool Compare(ModManifest server, ModManifest client, out string message)
         {
+            ModManifestDiff diff;
+            return Compare(server, client, out message, out diff);
+        }
+
+        public static bool Compare(ModManifest server, ModManifest client, out string message, out ModManifestDiff diff)
+        {
             var problems = new List<string>();
+            diff = new ModManifestDiff();
 
             if (server == null || client == null)
             {
@@ -29,6 +45,8 @@ namespace LmpAiRelay
 
             var missingMods = serverMods.Except(clientMods).OrderBy(x => x).ToList();
             var extraMods = clientMods.Except(serverMods).OrderBy(x => x).ToList();
+            diff.MissingMods = missingMods;
+            diff.ExtraMods = extraMods;
             if (missingMods.Count > 0) problems.Add("缺少模组: " + Format(missingMods));
             if (extraMods.Count > 0) problems.Add("多出模组: " + Format(extraMods));
 
@@ -57,6 +75,10 @@ namespace LmpAiRelay
             {
                 if (!serverDlls.ContainsKey(path)) extraDlls.Add(path);
             }
+
+            diff.MissingDlls = missingDlls;
+            diff.ExtraDlls = extraDlls;
+            diff.ChangedDlls = changedDlls;
 
             if (missingDlls.Count > 0) problems.Add("缺少 DLL: " + Format(missingDlls));
             if (extraDlls.Count > 0) problems.Add("多出 DLL: " + Format(extraDlls));

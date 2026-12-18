@@ -23,6 +23,7 @@ namespace BdaRelay
         public static bool Enabled = true;
         public static bool PeriodicEnabled = true;
         public static bool ForceRequested = false;
+        public static bool DevJsonReport = false;
         public static bool LastPassed = false;
         public static string LastMessage = "";
         private const string Channel = "ModCheck";
@@ -142,7 +143,30 @@ namespace BdaRelay
                 return;
             }
 
-            var message = data.Length > 1 ? Encoding.UTF8.GetString(data, 1, data.Length - 1) : "服务端拒绝";
+            var raw = data.Length > 1 ? Encoding.UTF8.GetString(data, 1, data.Length - 1) : "服务端拒绝";
+            const string marker = "\n<<<BDARELAY_JSON>>>\n";
+            var markerIndex = raw.IndexOf(marker, StringComparison.Ordinal);
+            var message = markerIndex >= 0 ? raw.Substring(0, markerIndex) : raw;
+            if (DevJsonReport && markerIndex >= 0)
+            {
+                try
+                {
+                    var json = raw.Substring(markerIndex + marker.Length);
+                    var kspRoot = string.IsNullOrEmpty(GameDataPath)
+                        ? null
+                        : (Directory.GetParent(GameDataPath) == null ? null : Directory.GetParent(GameDataPath).FullName);
+                    if (!string.IsNullOrEmpty(kspRoot))
+                    {
+                        var reportPath = Path.Combine(kspRoot, "BdaRelay-modcheck-report.json");
+                        File.WriteAllText(reportPath, json, new UTF8Encoding(false));
+                        Debug.LogWarning("[BdaRelay] 已写入模组差异报告: " + reportPath);
+                    }
+                }
+                catch (Exception e)
+                {
+                    Debug.LogWarning("[BdaRelay] 写入模组差异报告失败: " + e.Message);
+                }
+            }
             LastPassed = false;
             LastMessage = message;
             Fail(message);

@@ -2018,6 +2018,7 @@ namespace LmpAiRelay
         {
             var ok = false;
             var message = "模组校验失败";
+            ModManifestDiff diff = null;
 
             try
             {
@@ -2038,7 +2039,7 @@ namespace LmpAiRelay
                         json,
                         new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
 
-                    ok = ModManifestComparer.Compare(_modManifest, clientManifest, out message);
+                    ok = ModManifestComparer.Compare(_modManifest, clientManifest, out message, out diff);
                 }
             }
             catch (Exception e)
@@ -2048,7 +2049,24 @@ namespace LmpAiRelay
 
             try
             {
-                var text = Encoding.UTF8.GetBytes(message ?? "");
+                var outMessage = message ?? "";
+                if (!ok)
+                {
+                    var d = diff ?? new ModManifestDiff();
+                    var report = JsonSerializer.Serialize(new
+                    {
+                        ok = false,
+                        message = outMessage,
+                        extraMods = d.ExtraMods,
+                        missingMods = d.MissingMods,
+                        extraDlls = d.ExtraDlls,
+                        missingDlls = d.MissingDlls,
+                        changedDlls = d.ChangedDlls
+                    });
+                    outMessage = outMessage + "\n<<<BDARELAY_JSON>>>\n" + report;
+                }
+
+                var text = Encoding.UTF8.GetBytes(outMessage);
                 var payload = new byte[text.Length + 1];
                 payload[0] = (byte)(ok ? 1 : 0);
                 Array.Copy(text, 0, payload, 1, text.Length);

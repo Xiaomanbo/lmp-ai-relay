@@ -658,6 +658,11 @@ internal static class BdaRelayOnlineSetup
 
         foreach (var top in topDirs)
         {
+            if (string.Equals(top, "Squad", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(top, "SquadExpansion", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(top, "Custom", StringComparison.OrdinalIgnoreCase))
+                continue;
+
             var topDir = Path.Combine(gameData, top);
             if (!Directory.Exists(topDir)) continue;
 
