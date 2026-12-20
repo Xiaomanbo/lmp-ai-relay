@@ -1391,7 +1391,14 @@ namespace LmpAiRelay
                 var hasEditor = _editorStates.Values.Any(e => (now - e.LastSeenUtc).TotalSeconds < 15);
                 if (!hasEditor)
                 {
-                    Reply(client, "当前没有收到 VAB/SPH 建造数据，请先把飞船放进编辑器并保持 LMP 连接");
+                    question = (question ?? "").Trim();
+                    if (question.Length == 0)
+                    {
+                        Reply(client, "当前没有编辑器数据；纯聊天请使用 !ai <内容>，例如 !ai 你好");
+                        return;
+                    }
+
+                    HandleChatQuestion(question, client, source, force);
                     return;
                 }
 
@@ -1472,6 +1479,102 @@ namespace LmpAiRelay
             {
                 LunaLog.Error($"{Tag} 处理建造问答失败: {e}");
                 Reply(client, "建造问答失败: " + e.Message);
+            }
+        }
+
+        private void HandleChatQuestion(string question, ClientStructure client, string source, bool force)
+        {
+            try
+            {
+                var cfg = _config;
+                var build = cfg.Build;
+                if (!cfg.Enabled)
+                {
+                    Reply(client, "插件已在配置中禁用");
+                    return;
+                }
+
+                question = (question ?? "").Trim();
+                if (question.Length == 0)
+                {
+                    Reply(client, "请在 !ai 后面加上要聊的内容，例如 !ai 你好");
+                    return;
+                }
+
+                var now = DateTime.UtcNow;
+                if (!force)
+                {
+                    lock (_stateLock)
+                    {
+                        Prune(_buildCalls, now);
+                        if (_lastBuildUtc.HasValue &&
+                            (now - _lastBuildUtc.Value).TotalSeconds < build.CooldownSeconds)
+                        {
+                            var remain = build.CooldownSeconds - (now - _lastBuildUtc.Value).TotalSeconds;
+                            Reply(client, $"对话冷却中，还需 {Math.Ceiling(remain)} 秒");
+                            return;
+                        }
+
+                        if (_buildCalls.Count >= build.MaxPerHour)
+                        {
+                            Reply(client, $"已达到每小时对话上限（{build.MaxPerHour}）");
+                            return;
+                        }
+
+                        _buildCalls.Enqueue(now);
+                        _lastBuildUtc = now;
+                    }
+                }
+
+                var cts = _cts;
+                if (cts == null)
+                {
+                    Reply(client, "插件未运行");
+                    return;
+                }
+
+                LunaLog.Debug($"{Tag} 自由对话（来源={source}）: {question}");
+
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var snapshot = BuildSnapshot(cfg, now, question);
+                        var key = MemoryKey(client, "chat");
+                        var history = cfg.Context.Enabled
+                            ? _memory.Get(key, cfg.Context.TtlSeconds, cfg.Context.MaxMessages)
+                            : null;
+
+                        var decision = await _ai.AskAsync(cfg, snapshot, cts.Token, true, false, false, history, false, true)
+                            .ConfigureAwait(false);
+
+                        if (!decision.ShouldSend || string.IsNullOrWhiteSpace(decision.Message))
+                        {
+                            LunaLog.Warning($"{Tag} 自由对话失败: {decision.Error}");
+                            Reply(client, "对话失败: " + (decision.Error ?? "AI 未返回内容"));
+                            return;
+                        }
+
+                        if (cfg.Context.Enabled)
+                            _memory.Append(key, question, decision.Message,
+                                cfg.Context.TtlSeconds, cfg.Context.MaxMessages);
+
+                        Emit(cfg, decision.Message);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                    catch (Exception e)
+                    {
+                        LunaLog.Error($"{Tag} 自由对话异常: {e}");
+                        Reply(client, "对话异常: " + e.Message);
+                    }
+                });
+            }
+            catch (Exception e)
+            {
+                LunaLog.Error($"{Tag} 处理自由对话失败: {e}");
+                Reply(client, "对话失败: " + e.Message);
             }
         }
 

@@ -45,24 +45,29 @@ namespace LmpAiRelay
             bool qaMode = false,
             bool buildMode = false,
             IReadOnlyList<ChatTurn> history = null,
-            bool blackBoxMode = false)
+            bool blackBoxMode = false,
+            bool chatMode = false)
         {
             var url = cfg.ResolveChatCompletionsUrl();
             var apiKey = cfg.ResolveApiKey();
             var systemPrompt = blackBoxMode
                 ? PromptBuilder.BuildBlackBoxSystemPrompt(cfg)
-                : buildMode
-                    ? PromptBuilder.BuildBuildSystemPrompt(cfg)
-                    : qaMode
-                        ? PromptBuilder.BuildQaSystemPrompt(cfg)
-                        : PromptBuilder.BuildSystemPrompt(cfg);
+                : chatMode
+                    ? PromptBuilder.BuildChatSystemPrompt(cfg)
+                    : buildMode
+                        ? PromptBuilder.BuildBuildSystemPrompt(cfg)
+                        : qaMode
+                            ? PromptBuilder.BuildQaSystemPrompt(cfg)
+                            : PromptBuilder.BuildSystemPrompt(cfg);
             var userPrompt = blackBoxMode
                 ? PromptBuilder.BuildBlackBoxUserPrompt(snapshot)
-                : buildMode
-                    ? PromptBuilder.BuildBuildUserPrompt(snapshot)
-                    : qaMode
-                        ? PromptBuilder.BuildQaUserPrompt(snapshot)
-                        : PromptBuilder.BuildUserPrompt(snapshot, forceSpeak);
+                : chatMode
+                    ? PromptBuilder.BuildChatUserPrompt(snapshot)
+                    : buildMode
+                        ? PromptBuilder.BuildBuildUserPrompt(snapshot)
+                        : qaMode
+                            ? PromptBuilder.BuildQaUserPrompt(snapshot)
+                            : PromptBuilder.BuildUserPrompt(snapshot, forceSpeak);
 
             var messages = new List<object>
             {
@@ -380,6 +385,27 @@ namespace LmpAiRelay
 
             return "Server telemetry snapshot (JSON):\n" + json +
                    "\n\nDecide whether a short message is worth sending now. " + combat + language;
+        }
+
+        public static string BuildChatSystemPrompt(PluginConfig cfg)
+        {
+            const string prompt =
+                "你是 KSP 多人服务器的 AI 助手。和玩家自由聊天，回答他们的问题。" +
+                "不要假装知道没有提供的游戏数据；不确定时就直说。\n" +
+                "只输出 JSON：{\"should_send\":true,\"message\":\"回答\"}。";
+
+            return prompt + LanguageRule + BuildPersonalityRule(cfg);
+        }
+
+        public static string BuildChatUserPrompt(ServerSnapshot snapshot)
+        {
+            var json = JsonSerializer.Serialize(snapshot, SnapshotJson);
+            return "Player chat context (JSON):\n" + json +
+                   "\n\nAnswer snapshot.userInput directly as a general assistant. " +
+                   "This is a free-form chat, not a build review; do not require VAB/SPH data. " +
+                   "Use the language of snapshot.userInput. " +
+                   "Be concise and practical; keep the answer under 100 bytes (UTF-8), never over 128 bytes. " +
+                   "Return JSON only: {\"should_send\":true,\"message\":\"...\"}.";
         }
 
         public static string BuildQaUserPrompt(ServerSnapshot snapshot)
