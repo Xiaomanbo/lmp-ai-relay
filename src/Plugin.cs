@@ -1843,8 +1843,9 @@ namespace LmpAiRelay
 
             var victimOwner = ResolveVesselOwner(vesselId);
             var isCrash = string.IsNullOrWhiteSpace(actor) && IsCrashReason(reason);
+            var isAsteroid = IsAsteroidVessel(vesselId, vesselName);
 
-            AddCombatEvent("destroyed", actor, vesselName, detail, 0);
+            AddCombatEvent("destroyed", actor, vesselName, detail, 0, !isAsteroid);
             RegisterDeath(vesselId, victimOwner, vesselName, actor, weapon, reason, isCrash);
 
             if (vesselId != Guid.Empty)
@@ -2333,7 +2334,8 @@ namespace LmpAiRelay
 
                 var owner = _vesselOwner.TryGetValue(id, out var player) ? player : null;
                 var detail = string.IsNullOrWhiteSpace(reason) ? "飞船消失" : "原因: " + reason;
-                AddCombatEvent("destroyed", owner, name, detail, 0);
+                var isAsteroid = IsAsteroidVessel(id, name);
+                AddCombatEvent("destroyed", owner, name, detail, 0, !isAsteroid);
 
                 if (IsCrashReason(reason))
                     RegisterDeath(id, owner, name, null, null, reason, true);
@@ -2346,6 +2348,28 @@ namespace LmpAiRelay
             }
         }
 
+        private bool IsAsteroidVessel(Guid id, string name)
+        {
+            try
+            {
+                if (id != Guid.Empty && VesselStoreSystem.CurrentVessels.TryGetValue(id, out var vessel))
+                {
+                    var type = Field(vessel, "type") ?? "";
+                    if (type.IndexOf("Asteroid", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        type.IndexOf("Comet", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return true;
+                }
+            }
+            catch
+            {
+            }
+
+            return (!string.IsNullOrWhiteSpace(name) &&
+                    name.IndexOf("Asteroid", StringComparison.OrdinalIgnoreCase) >= 0) ||
+                   (!string.IsNullOrWhiteSpace(name) &&
+                    name.IndexOf("Comet", StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
         private static bool IsCombatRemoval(string reason)
         {
             if (string.IsNullOrWhiteSpace(reason)) return false;
@@ -2355,7 +2379,8 @@ namespace LmpAiRelay
                    reason.IndexOf("explod", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
-        private void AddCombatEvent(string type, string actor, string target, string detail, double distanceM)
+        private void AddCombatEvent(string type, string actor, string target, string detail, double distanceM,
+            bool aiVisible = true)
         {
             lock (_stateLock)
             {
@@ -2366,7 +2391,8 @@ namespace LmpAiRelay
                     Actor = actor,
                     Target = target,
                     Detail = detail,
-                    DistanceM = Math.Round(distanceM, 0)
+                    DistanceM = Math.Round(distanceM, 0),
+                    AiVisible = aiVisible
                 });
 
                 while (_combatEvents.Count > 20) _combatEvents.RemoveAt(0);
@@ -2481,7 +2507,7 @@ namespace LmpAiRelay
 
             lock (_stateLock)
             {
-                snapshot.CombatEvents = _combatEvents.ToList();
+                snapshot.CombatEvents = _combatEvents.Where(e => e.AiVisible).ToList();
             }
         }
 
@@ -2760,6 +2786,9 @@ namespace LmpAiRelay
 
         private static bool IsExcluded(PluginConfig cfg, string type)
         {
+            if (string.Equals(type, "Asteroid", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(type, "Comet", StringComparison.OrdinalIgnoreCase))
+                return true;
             if (cfg.Filter.ExcludedVesselTypes == null) return false;
             return cfg.Filter.ExcludedVesselTypes.Any(t =>
                 string.Equals(t, type, StringComparison.OrdinalIgnoreCase));

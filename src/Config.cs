@@ -232,7 +232,7 @@ namespace LmpAiRelay
     {
         /// <summary>不发给 AI 的飞船类型，避免碎片、旗帜、小行星占满上下文。</summary>
         public List<string> ExcludedVesselTypes { get; set; } =
-            new List<string> { "Debris", "Flag", "SpaceObject", "Unknown" };
+            new List<string> { "Debris", "Flag", "SpaceObject", "Asteroid", "Comet", "Unknown" };
     }
 
     public sealed class ManualTriggerSettings

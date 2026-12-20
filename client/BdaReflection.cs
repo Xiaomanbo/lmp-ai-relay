@@ -31,6 +31,14 @@ namespace BdaRelay
             return null;
         }
 
+        public static bool IsAsteroid(Vessel vessel)
+        {
+            if (vessel == null) return false;
+            var type = vessel.vesselType.ToString();
+            return string.Equals(type, "Asteroid", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(type, "Comet", StringComparison.OrdinalIgnoreCase);
+        }
+
         public static bool IsBdaVessel(Vessel vessel)
         {
             if (vessel == null || vessel.parts == null) return false;

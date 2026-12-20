@@ -176,7 +176,8 @@ namespace BdaRelay
             try
             {
                 if (vessel == null) return;
-                if (!_knownBdaVessels.Contains(vessel.id) && !BdaReflection.IsBdaVessel(vessel)) return;
+                if (!_knownBdaVessels.Contains(vessel.id) && !BdaReflection.IsBdaVessel(vessel) &&
+                    !BdaReflection.IsAsteroid(vessel)) return;
 
                 var missileFire = BdaReflection.FindMissileFire(vessel);
                 var attacker = BdaReflection.GetThreatVessel(missileFire);

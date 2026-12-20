@@ -49,6 +49,7 @@ namespace LmpAiRelay
         public string Target { get; set; }
         public string Detail { get; set; }
         public double DistanceM { get; set; }
+        public bool AiVisible { get; set; } = true;
     }
 
     public sealed class PlayerSnapshot

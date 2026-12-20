@@ -384,10 +384,10 @@ BDA 生命值通过本地 `MissileFire` 反射读取。
 完整的离线客户端模组包安装器：
 
 ```text
-LMP-Modpack-Setup-v17n.exe
+LMP-Modpack-Setup-v17o.exe
 ```
 
-它内嵌完整客户端模组包（不含原版 `Squad/SquadExpansion` 与空的 `Custom`，这三项安装时保留目标 KSP 里的原版）和最新的 `BdaRelay 0.6.9`。双击后：
+它内嵌完整客户端模组包（不含原版 `Squad/SquadExpansion` 与空的 `Custom`，这三项安装时保留目标 KSP 里的原版）和最新的 `BdaRelay 0.6.10`。双击后：
 
 - 检查 KSP_x64 是否正在运行；
 - 扫描所有本地磁盘的 `KSP_x64.exe`，只保留带 `GameData` 的实例；
@@ -395,7 +395,7 @@ LMP-Modpack-Setup-v17n.exe
 - 确认后替换所选实例 `GameData` 中包内的模组目录；
 - 未包含在包内的额外模组移动到 `GameData_Installer_Removed_*` 备份目录；
 - 保留目标 KSP 的 `Squad`、`SquadExpansion`、`Custom`；
-- 解压后叠加 `BdaRelay 0.6.9`；
+- 解压后叠加 `BdaRelay 0.6.10`；
 - 清除 `ModuleManager.ConfigCache / ConfigSHA / Physics / TechTree`，让 KSP 首次启动重建缓存；
 - 删除 BDArmory 遗留的 `Plugins/BahaTurret.dll`（它引用 KSP 1.12 已移除的 `KSPUtil`，会报“BahaTurret 缺 KSPUtil 前置”）。
 
@@ -408,8 +408,8 @@ LMP-Modpack-Setup-v17n.exe
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\tools\build-setup.ps1 `
   -PayloadZip ".\build\LMP-pack-v17-trimmed.zip" `
-  -OverlayZip ".\BdaRelay-v0.6.9.zip" `
-  -OutFile ".\LMP-Modpack-Setup-v17n.exe"
+  -OverlayZip ".\BdaRelay-v0.6.10.zip" `
+  -OutFile ".\LMP-Modpack-Setup-v17o.exe"
 ```
 
 安装器清单要求 `requireAdministrator`，启动时会弹 UAC；并且在删除任何模组目录前先对 GameData 做写入测试，没有权限会直接报错，不会留下半套文件。
@@ -421,7 +421,7 @@ powershell -ExecutionPolicy Bypass -File .\tools\build-setup.ps1 `
 不想带 3GB 文件，可以用在线版：
 
 ```text
-LMP-Modpack-Online-Setup-v17n.exe
+LMP-Modpack-Online-Setup-v17o.exe
 ```
 
 - 体积只有几十 KB
@@ -444,7 +444,7 @@ C:\LMP SERVER PACK\PACKS\LMP-pack-v17-trimmed.zip
 
 #### 模组校验失败自动更新
 
-BdaRelay 0.6.9 起，模组校验失败不再只是显示提示框退出，而是：
+BdaRelay 0.6.10 起，模组校验失败不再只是显示提示框退出，而是：
 
 1. 启动 `GameData/BdaRelay/BdaRelayUpdater.exe`（UAC 提权）；
 2. 自动退出 KSP；
@@ -454,7 +454,7 @@ BdaRelay 0.6.9 起，模组校验失败不再只是显示提示框退出，而�
 6. 保留 `Squad/SquadExpansion/Custom`，清理 MM 缓存，删除 `BahaTurret.dll`；
 7. 安装完成后自动重启 KSP。
 
-如果更新器文件不存在或启动失败，才退回原来的全屏校验失败提示。首次升级到 0.6.9 需要手动运行一次 v17n 安装器。
+如果更新器文件不存在或启动失败，才退回原来的全屏校验失败提示。首次升级到 0.6.10 需要手动运行一次 v17o 安装器。
 
 ### Debug & Dev 模式
 
@@ -502,6 +502,13 @@ JSON 包含 `extraMods`、`missingMods`、`extraDlls`、`missingDlls`、`changed
 - 在 VAB/SPH 里有编辑器数据时，`!ai` 仍然优先作为建造问答；
 - 没有编辑器数据时，会自动退化为通用对话，不再要求必须进入 VAB/SPH；
 - 对话使用和建造问答相同的冷却与每小时次数限制。
+
+### 小行星与 AI
+
+- 小行星/彗星被 BDA 击毁时会发送 BDA 击毁事件并进入服务端击毁处理；
+- 小行星和彗星不会进入 AI 飞船快照，也不会进入 AI 战斗事件上下文；
+- 避免 AI 把陨石、彗星当作战斗目标进行解说；
+- 相关过滤在 `filter.excludedVesselTypes` 默认值中，同时服务端对 Asteroid/Comet 做了硬编码排除。
 
 ### 嘲讽人格
 
@@ -705,7 +712,7 @@ Server.exe --ai.interval=15
 
 ### 严格模组校验
 
-客户端 BdaRelay 0.6.9 启动时会扫描 `GameData`：
+客户端 BdaRelay 0.6.10 启动时会扫描 `GameData`：
 
 - 第一层文件夹名称；
 - GameData 内所有 `*.dll` 的相对路径 + SHA256（包括 GameData 根目录的 `ModuleManager.4.3.0.dll`）；

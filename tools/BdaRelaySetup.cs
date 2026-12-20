@@ -41,7 +41,7 @@ internal static class BdaRelaySetup
         try
         {
             Console.WriteLine("LMP 客户端模组包自解压安装器");
-            Console.WriteLine("完整模组包 + BdaRelay 0.6.9（离线，不联网）");
+            Console.WriteLine("完整模组包 + BdaRelay 0.6.10（离线，不联网）");
 
             if (checkOnly)
                 return CheckPayload();
@@ -205,7 +205,7 @@ internal static class BdaRelaySetup
                 using (var overlayArchive = new ZipArchive(overlay, ZipArchiveMode.Read))
                 {
                     var overlayCount = ExtractArchive(overlayArchive, kspDir, null);
-                    Console.WriteLine("  已叠加 BdaRelay 0.6.9：" + overlayCount + " 个文件。");
+                    Console.WriteLine("  已叠加 BdaRelay 0.6.10：" + overlayCount + " 个文件。");
                 }
             }
 
