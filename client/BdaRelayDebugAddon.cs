@@ -86,6 +86,7 @@ namespace BdaRelay
             }
 
             BdaRelayCheckLoader.DevJsonReportEnabled = _devReport;
+            BdaDevConfig.Reload();
 
             if (!_debugDev)
             {

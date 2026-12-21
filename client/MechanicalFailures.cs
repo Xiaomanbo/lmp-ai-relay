@@ -23,6 +23,8 @@ namespace BdaRelay
         private const float NotificationSeconds = 8f;
         private const string Channel = "MechanicalFailure";
 
+        public static bool FastFailureEnabled;
+
         private sealed class FailureNotification
         {
             public string Text;
@@ -32,6 +34,7 @@ namespace BdaRelay
         private readonly List<FailureNotification> _notifications = new List<FailureNotification>();
         private readonly HashSet<string> _seenEvents = new HashSet<string>();
         private float _nextCheck;
+        private float _nextFastFailure;
         private GUIStyle _notificationStyle;
 
         private void Start()
@@ -43,6 +46,9 @@ namespace BdaRelay
             catch
             {
             }
+
+            BdaDevConfig.Reload();
+            FastFailureEnabled = BdaDevConfig.DevFailure;
         }
 
         private void OnDestroy()
@@ -79,18 +85,20 @@ namespace BdaRelay
                     ? BaseRiskPerPart + DamagedRiskPerPart * damage * damage
                     : BaseRiskPerPart * 0.35f;
 
+                var forceFast = FastFailureEnabled && Time.realtimeSinceStartup >= _nextFastFailure;
                 for (var i = 0; i < vessel.parts.Count; i++)
                 {
                     var part = vessel.parts[i];
                     if (part == null || part.gameObject == null) continue;
                     if (part.GetComponent<MechanicalFailure>() != null) continue;
-                    if (UnityEngine.Random.value >= risk) continue;
+                    if (!forceFast && UnityEngine.Random.value >= risk) continue;
 
                     var kind = ChooseFailure(part);
                     var failure = part.gameObject.AddComponent<MechanicalFailure>();
                     failure.Initialize(part, kind);
                     Notify(part, kind, currentHp, totalHp, hasBdaHealth);
                     SendFailure(part, kind, currentHp, totalHp);
+                    if (forceFast) _nextFastFailure = Time.realtimeSinceStartup + 5f;
                     break;
                 }
             }
@@ -149,11 +157,121 @@ namespace BdaRelay
             Debug.Log("[BdaRelay] 机械故障: " + text);
         }
 
-        private void SendFailure(Part part, FailureKind kind, float currentHp, float totalHp)
+        public static bool ForceFailure(Part part)
+        {
+            try
+            {
+                if (part == null || part.gameObject == null) return false;
+                if (part.GetComponent<MechanicalFailure>() != null) return false;
+
+                var vessel = part.vessel;
+                if (vessel == null) return false;
+
+                var missileFire = BdaReflection.FindMissileFire(vessel);
+                var currentHp = BdaReflection.GetFloat(missileFire, "currentHP");
+                var totalHp = BdaReflection.GetFloat(missileFire, "totalHP");
+                var hasBdaHealth = missileFire != null && totalHp > 0.1f && currentHp >= 0f;
+
+                var kind = ChooseFailure(part);
+                var failure = part.gameObject.AddComponent<MechanicalFailure>();
+                failure.Initialize(part, kind);
+                Notify(part, kind, currentHp, totalHp, hasBdaHealth);
+                SendFailure(part, kind, currentHp, totalHp);
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        public static bool ForceRandomFailure()
         {
             try
             {
                 var vessel = FlightGlobals.ActiveVessel;
+                if (vessel == null || vessel.parts == null) return false;
+
+                var candidates = new List<Part>();
+                for (var i = 0; i < vessel.parts.Count; i++)
+                {
+                    var part = vessel.parts[i];
+                    if (part != null && part.gameObject != null && part.GetComponent<MechanicalFailure>() == null)
+                        candidates.Add(part);
+                }
+
+                if (candidates.Count == 0) return false;
+                return ForceFailure(candidates[UnityEngine.Random.Range(0, candidates.Count)]);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        public static void FailAllParts()
+        {
+            try
+            {
+                var vessel = FlightGlobals.ActiveVessel;
+                if (vessel == null || vessel.parts == null) return;
+
+                var parts = new List<Part>(vessel.parts);
+                for (var i = 0; i < parts.Count; i++) ForceFailure(parts[i]);
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        public static void ClearFailures()
+        {
+            try
+            {
+                var vessel = FlightGlobals.ActiveVessel;
+                if (vessel == null || vessel.parts == null) return;
+
+                for (var i = 0; i < vessel.parts.Count; i++)
+                {
+                    var part = vessel.parts[i];
+                    if (part == null) continue;
+                    var failure = part.GetComponent<MechanicalFailure>();
+                    if (failure != null) Destroy(failure);
+                }
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        public static void RefillResources()
+        {
+            try
+            {
+                var vessel = FlightGlobals.ActiveVessel;
+                if (vessel == null || vessel.parts == null) return;
+
+                for (var i = 0; i < vessel.parts.Count; i++)
+                {
+                    var part = vessel.parts[i];
+                    if (part == null || part.Resources == null) continue;
+                    for (var j = 0; j < part.Resources.Count; j++)
+                    {
+                        var resource = part.Resources[j];
+                        if (resource != null) resource.amount = resource.maxAmount;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private static void SendFailure(Part part, FailureKind kind, float currentHp, float totalHp)
+        {
+            try
+            {
+                var vessel = part == null ? null : part.vessel;
                 if (vessel == null) return;
 
                 var partName = part == null
