@@ -520,7 +520,14 @@ devFailure = false
   - 强制快速随机故障，不需要等低概率随机触发；
   - 也可以在 LeftAlt+F 菜单里切换。
 
-本次只发增量更新包 `LMP-Modpack-Update-v17p.zip`，不再重新打完整包；完整包仍使用 v17o。
+本次只发增量更新，不再重新打完整包；完整包仍使用 v17o。
+
+- 增量更新安装器：`LMP-Modpack-Update-Setup-v17p.exe`
+  - 自动查找 KSP、请求管理员权限
+  - 自动备份旧 BdaRelay 文件
+  - 只覆盖 BdaRelay 和隐藏校验文件，不删除 Squad/其他模组
+  - 默认开启 `devTest` 和 `devFailure`
+- 增量更新 ZIP：`LMP-Modpack-Update-v17p.zip`（手工覆盖用）
 
 ### 小行星与 AI
 

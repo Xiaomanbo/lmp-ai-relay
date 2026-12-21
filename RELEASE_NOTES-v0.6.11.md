@@ -21,7 +21,11 @@ devFailure = false
 
 - 本次没有重新生成完整包
 - 完整包仍为 v17o
-- 新增增量更新包：`LMP-Modpack-Update-v17p.zip`
+- 增量更新安装器：`LMP-Modpack-Update-Setup-v17p.exe`
+  - 自动查找 KSP、管理员权限、备份旧文件
+  - 只更新 BdaRelay 和隐藏校验文件
+  - 默认开启 `devTest`、`devFailure`
+- 增量更新 ZIP：`LMP-Modpack-Update-v17p.zip`
 - 增量包覆盖目标：KSP 根目录（包含 `GameData` 与 `KSP_x64_Data`）
 
 ## 版本
