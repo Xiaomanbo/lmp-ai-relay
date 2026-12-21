@@ -4,7 +4,7 @@
 
 - 新增 `GameData\BdaRelay\BdaRelay.cfg`，默认 `debugDev = false`
 - 配置为 `true` 后，游戏内 `LeftAlt+D` 打开密码框
-- 密码：`260167`
+- 密码由管理员私下提供，不写入仓库
 - 解锁后可开关客户端模组校验、30 秒定时复查、内存看门狗、调试 HUD
 - 可立即执行模组校验、清理 ModuleManager 缓存、打开 BdaRelay 目录/KSP 日志、重新加载配置
 

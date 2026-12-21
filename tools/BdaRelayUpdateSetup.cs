@@ -33,7 +33,7 @@ internal static class BdaRelayUpdateSetup
         try
         {
             Console.WriteLine("LMP 客户端增量更新安装器");
-            Console.WriteLine("BdaRelay 0.6.11（Dev 测试版，不包含完整模组包）");
+            Console.WriteLine("BdaRelay 0.6.12（Dev 测试版，不包含完整模组包）");
             Console.WriteLine();
 
             if (checkOnly) return CheckUpdate();
@@ -95,7 +95,7 @@ internal static class BdaRelayUpdateSetup
             if (enableDev)
             {
                 Console.WriteLine("安装后会启用 Dev 测试模式（devTest=true, devFailure=true）。");
-                Console.WriteLine("游戏内 LeftAlt+F 调试菜单密码：260167");
+                Console.WriteLine("Dev 菜单密码请向管理员获取，不随安装器公开。");
             }
             else
             {
@@ -119,7 +119,7 @@ internal static class BdaRelayUpdateSetup
             if (success)
             {
                 Console.WriteLine("可以打开 KSP 了。");
-                if (enableDev) Console.WriteLine("按 LeftAlt+F 输入密码 260167 打开 Dev 测试菜单。");
+                if (enableDev) Console.WriteLine("Dev 菜单密码请向管理员获取。");
             }
             Pause(noPause);
             return success ? 0 : 3;

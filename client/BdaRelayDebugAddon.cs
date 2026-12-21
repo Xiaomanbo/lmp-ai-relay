@@ -7,12 +7,11 @@ namespace BdaRelay
 {
     /// <summary>
     /// 调试模式。BdaRelay.cfg 中 debugDev=true 时启用，
-    /// 游戏内 LeftAlt+D 打开密码框，输入 260167 后显示调试面板。
+    /// 游戏内 LeftAlt+D 打开密码框，密码哈希校验通过后显示调试面板。
     /// </summary>
     [KSPAddon(KSPAddon.Startup.MainMenu, true)]
     public class BdaRelayDebugAddon : MonoBehaviour
     {
-        private const string Password = "260167";
         private const int PromptWindowId = 0x42A1;
         private const int DebugWindowId = 0x42A2;
 
@@ -155,7 +154,7 @@ namespace BdaRelay
 
         private void SubmitPassword()
         {
-            if (string.Equals(_password, Password, StringComparison.Ordinal))
+            if (BdaDevConfig.VerifyPassword(_password))
             {
                 _authenticated = true;
                 _showPrompt = false;

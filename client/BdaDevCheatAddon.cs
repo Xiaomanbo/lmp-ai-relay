@@ -7,12 +7,11 @@ namespace BdaRelay
 {
     /// <summary>
     /// Dev 作弊/测试菜单。BdaRelay.cfg 的 devTest=true 时，
-    /// LeftAlt+F 弹出密码框，输入 260167 后打开。
+    /// LeftAlt+F 弹出密码框，密码哈希校验通过后打开。
     /// </summary>
     [KSPAddon(KSPAddon.Startup.MainMenu, true)]
     public class BdaDevCheatAddon : MonoBehaviour
     {
-        private const string Password = "260167";
         private const int PromptWindowId = 0x42B1;
         private const int MenuWindowId = 0x42B2;
 
@@ -119,7 +118,7 @@ namespace BdaRelay
 
         private void SubmitPassword()
         {
-            if (string.Equals(_password, Password, StringComparison.Ordinal))
+            if (BdaDevConfig.VerifyPassword(_password))
             {
                 _authenticated = true;
                 _showPrompt = false;
