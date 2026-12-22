@@ -24,12 +24,11 @@
 
 ## Install / Update
 
-- 完整包仍可使用 v17o
 - 本次增量更新：
   - `LMP-Modpack-Update-Setup-v17q.exe`
   - `LMP-Modpack-Update-v17q.zip`
 - 增量更新只覆盖 BdaRelay 和隐藏校验文件，不删除 Squad/其他模组
-- 完整包不会重新打包
+- 完整模组包不在本 Release 上传
 
 ## Assets
 
@@ -40,4 +39,4 @@
 - `LmpAiRelay-v1.13.12.zip`
 - `LmpAiRelay-source-v1.13.12.zip`
 
-完整包 `LMP-Modpack-Setup-v17o.exe` 约 2.87 GB，超过 GitHub Release 单文件限制，不放在 Release 资产里；需要完整包请使用服务器下载地址或先安装 v17o 再运行增量更新安装器。
+完整模组包（v17o 离线/在线完整包）不随 GitHub Release 上传。
