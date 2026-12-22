@@ -39,4 +39,5 @@
 - `BdaRelay-v0.6.12-source.zip`
 - `LmpAiRelay-v1.13.12.zip`
 - `LmpAiRelay-source-v1.13.12.zip`
-- `LMP-Modpack-Setup-v17o.exe`（完整包，旧版）
+
+完整包 `LMP-Modpack-Setup-v17o.exe` 约 2.87 GB，超过 GitHub Release 单文件限制，不放在 Release 资产里；需要完整包请使用服务器下载地址或先安装 v17o 再运行增量更新安装器。
